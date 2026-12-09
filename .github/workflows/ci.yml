@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 11 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -37,6 +39,15 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --locked --dev
+
+      - name: Validate dependency compatibility
+        run: uv pip check
+
+      - name: Audit production dependencies
+        run: uv audit --locked --no-dev
+
+      - name: Audit all dependencies
+        run: uv audit --locked
 
       - name: Check Alembic revision graph
         run: |
@@ -76,7 +87,10 @@ jobs:
         run: npm ci
 
       - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --omit=dev --audit-level=info
+
+      - name: Audit all dependencies
+        run: npm audit --audit-level=info
 
       - name: Lint frontend
         run: npm run lint
