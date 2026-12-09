@@ -17,6 +17,7 @@ export async function GET(request: NextRequest) {
       method: "GET",
       headers: {
         accept: "application/json",
+        cookie: request.headers.get("cookie") ?? "",
       },
       signal: controller.signal,
       cache: "no-store",
@@ -28,6 +29,7 @@ export async function GET(request: NextRequest) {
       headers: {
         "content-type":
           response.headers.get("content-type") ?? "application/json",
+        "cache-control": "no-store",
       },
     });
   } catch {
@@ -58,6 +60,7 @@ export async function POST(request: NextRequest) {
       method: "POST",
       headers: {
         accept: "application/json",
+        cookie: request.headers.get("cookie") ?? "",
         "content-type": request.headers.get("content-type") ?? "application/json",
       },
       body,
@@ -71,6 +74,7 @@ export async function POST(request: NextRequest) {
       headers: {
         "content-type":
           response.headers.get("content-type") ?? "application/json",
+        "cache-control": "no-store",
       },
     });
   } catch {

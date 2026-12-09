@@ -25,6 +25,7 @@ export async function GET(
       method: "GET",
       headers: {
         accept: "application/json",
+        cookie: request.headers.get("cookie") ?? "",
       },
       signal: controller.signal,
       cache: "no-store",
@@ -36,6 +37,7 @@ export async function GET(
       headers: {
         "content-type":
           response.headers.get("content-type") ?? "application/json",
+        "cache-control": "no-store",
       },
     });
   } catch {
@@ -74,6 +76,7 @@ export async function PUT(
       method: "PUT",
       headers: {
         accept: "application/json",
+        cookie: request.headers.get("cookie") ?? "",
         "content-type": request.headers.get("content-type") ?? "application/json",
       },
       body,
@@ -87,6 +90,7 @@ export async function PUT(
       headers: {
         "content-type":
           response.headers.get("content-type") ?? "application/json",
+        "cache-control": "no-store",
       },
     });
   } catch {
@@ -124,6 +128,7 @@ export async function DELETE(
       method: "DELETE",
       headers: {
         accept: "application/json",
+        cookie: request.headers.get("cookie") ?? "",
       },
       signal: controller.signal,
       cache: "no-store",
@@ -135,6 +140,7 @@ export async function DELETE(
       headers: {
         "content-type":
           response.headers.get("content-type") ?? "application/json",
+        "cache-control": "no-store",
       },
     });
   } catch {

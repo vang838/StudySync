@@ -7,6 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from src.api.v1.flashcards import router
+from src.core.security import create_session_token
 from src.db.base import Base
 from src.db.models import Course, User, UserCourseSave, FlashcardStudyProgress
 from src.db.session import get_db
@@ -36,11 +37,21 @@ class TestFlashcards(unittest.TestCase):
         self.base = "/api/v1/flashcard-sets"
         self.payload = {"course_id": "CS101", "title": " Fundamentals ", "description": "Review", "cards": [{"question": " Q1 ", "answer": " A1 "}, {"question": "Q2", "answer": "A2"}]}
 
+    def authenticate(self, user_id):
+        with self.sessions() as db:
+            user = db.get(User, user_id)
+            self.assertIsNotNone(user)
+            token = create_session_token(user.user_id, password_hash=user.password_hash)
+
+        self.client.cookies.clear()
+        self.client.cookies.set("studysync_session", token)
+
     def tearDown(self):
         self.client.close()
         self.engine.dispose()
 
     def create(self):
+        self.authenticate(1)
         response = self.client.post(self.base, params={"user_id": 1}, json=self.payload)
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
@@ -51,14 +62,18 @@ class TestFlashcards(unittest.TestCase):
         self.assertEqual(created["cards"][0]["question"], "Q1")
         self.assertEqual([c["position"] for c in created["cards"]], [0, 1])
         self.assertEqual(len(self.client.get(self.base, params={"user_id": 1}).json()), 1)
+        self.authenticate(2)
         self.assertEqual(self.client.get(self.base, params={"user_id": 2}).json(), [])
         path = f"{self.base}/{created['flashcardsets_id']}"
         for method in ("get", "put", "delete"):
             kwargs = {"json": self.payload} if method == "put" else {}
             self.assertEqual(getattr(self.client, method)(path, params={"user_id": 2}, **kwargs).status_code, 404)
-        self.assertEqual(self.client.get(self.base).status_code, 422)
-        self.assertEqual(self.client.get(self.base, params={"user_id": 999}).status_code, 404)
-        self.assertEqual(len(self.client.get(f"{self.base}/courses", params={"user_id": 1}).json()), 1)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get(self.base).status_code, 401)
+        self.assertEqual(self.client.get(self.base, params={"user_id": 999}).status_code, 401)
+
+        self.authenticate(1)
+        self.assertEqual(len(self.client.get(f"{self.base}/courses").json()), 1)
         with self.sessions() as db:
             saved = db.scalar(select(UserCourseSave))
             saved.is_archived = True
@@ -98,12 +113,91 @@ class TestFlashcards(unittest.TestCase):
         path = f"{self.base}/{created['flashcardsets_id']}"
         for change in ({"title": "   "}, {"cards": []}, {"cards": [{"question": "  ", "answer": "A"}]}):
             self.assertEqual(self.client.post(self.base, params={"user_id": 1}, json={**self.payload, **change}).status_code, 422)
-        self.assertEqual(self.client.post(self.base, params={"user_id": 2}, json=self.payload).status_code, 400)
+        self.authenticate(2)
+        self.assertEqual(self.client.post(self.base, json=self.payload).status_code, 400)
         foreign = self.create()["cards"][0]
         for cards in ([foreign], [created["cards"][0]] * 2):
             self.assertEqual(self.client.put(path, params={"user_id": 1}, json={**self.payload, "cards": cards}).status_code, 400)
         self.assertEqual(self.client.put(f"{path}/cards/{foreign['flashcard_id']}/rating", params={"user_id": 1}, json={"rating": "easy"}).status_code, 404)
         self.assertEqual(self.client.put(f"{path}/cards/{created['cards'][0]['flashcard_id']}/rating", params={"user_id": 1}, json={"rating": "invalid"}).status_code, 422)
+
+
+    def test_all_flashcard_operations_require_authentication(self):
+        created = self.create()
+        path = f"{self.base}/{created['flashcardsets_id']}"
+        card_id = created["cards"][0]["flashcard_id"]
+
+        self.client.cookies.clear()
+
+        requests = [
+            ("get", self.base, {}),
+            ("get", f"{self.base}/courses", {}),
+            ("post", self.base, {"json": self.payload}),
+            ("get", path, {}),
+            ("put", path, {"json": self.payload}),
+            ("delete", path, {}),
+            ("put", f"{path}/cards/{card_id}/rating", {"json": {"rating": "easy"}}),
+        ]
+
+        for method, url, kwargs in requests:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, **kwargs)
+                self.assertEqual(response.status_code, 401)
+
+    def test_flashcard_identity_is_bound_to_session(self):
+        created = self.create()
+        path = f"{self.base}/{created['flashcardsets_id']}"
+
+        self.authenticate(2)
+
+        self.assertEqual(
+            self.client.get(self.base, params={"user_id": 1}).json(),
+            [],
+        )
+        self.assertEqual(
+            self.client.get(f"{self.base}/courses", params={"user_id": 1}).json(),
+            [],
+        )
+
+        self.assertEqual(
+            self.client.get(path, params={"user_id": 1}).status_code,
+            404,
+        )
+
+        self.authenticate(1)
+
+        self.assertEqual(self.client.get(path).status_code, 200)
+        self.assertEqual(len(self.client.get(self.base).json()), 1)
+
+    def test_non_owner_cannot_modify_study_progress(self):
+        created = self.create()
+        path = f"{self.base}/{created['flashcardsets_id']}"
+        card_id = created["cards"][0]["flashcard_id"]
+        rating_path = f"{path}/cards/{card_id}/rating"
+
+        self.authenticate(2)
+
+        response = self.client.put(
+            rating_path,
+            json={"rating": "easy"},
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+        with self.sessions() as db:
+            self.assertEqual(
+                db.scalars(select(FlashcardStudyProgress)).all(),
+                [],
+            )
+
+        self.authenticate(1)
+
+        response = self.client.put(
+            rating_path,
+            json={"rating": "easy"},
+        )
+
+        self.assertEqual(response.status_code, 200)
 
 
 class TestFlashcardMigration(unittest.TestCase):

@@ -1,8 +1,9 @@
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from src.api.dependencies import get_current_user
 from src.schemas.contracts import SetInput, SetOut, RatingInput
 
 from src.db.models import (
@@ -15,12 +16,6 @@ from src.db.models import (
     FlashcardStudyProgress
 )
 from src.db.session import get_db
-# Match the existing course APIs' user_id contract until app-wide sessions exist.
-def get_current_user(user_id: int = Query(gt=0), db: Session = Depends(get_db)):
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(404, "User not found")
-    return user
 
 
 router = APIRouter(
@@ -82,7 +77,7 @@ def save_cards(db: Session, obj: FlashcardSets, cards):
 @router.get("/courses")
 def my_courses(
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user: User = Depends(get_current_user)
 ):
     rows = db.execute(
         select(Course.course_id, Course.title)
@@ -106,7 +101,7 @@ def my_courses(
 @router.get("", response_model=list[SetOut])
 def list_sets(
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user: User = Depends(get_current_user)
 ):
     return db.scalars(
         select(FlashcardSets)
@@ -120,7 +115,7 @@ def list_sets(
 def create_set(
     payload: SetInput,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user: User = Depends(get_current_user)
 ):
     check_course(db, payload.course_id, user.user_id)
 
@@ -142,7 +137,7 @@ def create_set(
 def get_set(
     set_id: int,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user: User = Depends(get_current_user)
 ):
     return owned_set(db, set_id, user.user_id)
 
@@ -152,7 +147,7 @@ def update_set(
     set_id: int,
     payload: SetInput,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user: User = Depends(get_current_user)
 ):
     obj = owned_set(db, set_id, user.user_id)
     check_course(db, payload.course_id, user.user_id)
@@ -171,7 +166,7 @@ def update_set(
 def delete_set(
     set_id: int,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user: User = Depends(get_current_user)
 ):
     db.delete(owned_set(db, set_id, user.user_id))
     db.commit()
@@ -183,7 +178,7 @@ def rate_card(
     card_id: int,
     payload: RatingInput,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user: User = Depends(get_current_user)
 ):
     obj = owned_set(db, set_id, user.user_id)
 
