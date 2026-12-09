@@ -111,7 +111,8 @@ class TestCourseSaveAPI(unittest.TestCase):
         self.assertTrue(all(course["year"] == 2025 for course in year_filtered_payload["courses"]))
 
         missing_user_saved_only = self.client.get("/api/v1/courses/search?savedOnly=true")
-        self.assertEqual(missing_user_saved_only.status_code, 422)
+        self.assertEqual(missing_user_saved_only.status_code, 200)
+        self.assertEqual(missing_user_saved_only.json()["total_count"], 1)
 
         unsave_response = self.client.delete("/api/v1/courses/CS101/save?user_id=1")
         self.assertEqual(unsave_response.status_code, 200)
@@ -179,12 +180,17 @@ class TestCourseSaveAPI(unittest.TestCase):
         self.assertEqual(saved_only_user_one.status_code, 200)
         self.assertEqual(saved_only_user_one.json()["total_count"], 0)
 
+        self._authenticate(2)
+
         saved_only_user_two = self.client.get("/api/v1/courses/search?savedOnly=true&user_id=2")
         self.assertEqual(saved_only_user_two.status_code, 200)
         self.assertEqual(saved_only_user_two.json()["total_count"], 1)
 
-        self.assertEqual(self.client.get("/api/v1/courses/CS101/saved?user_id=1").json()["saved"], False)
-        self.assertEqual(self.client.get("/api/v1/courses/CS101/saved?user_id=2").json()["saved"], True)
+        self.assertTrue(self.client.get("/api/v1/courses/CS101/saved?user_id=2").json()["saved"])
+
+        self._authenticate(1)
+
+        self.assertFalse(self.client.get("/api/v1/courses/CS101/saved?user_id=1").json()["saved"])
 
         restore_response = self.client.delete("/api/v1/courses/CS101/archive?user_id=1")
         self.assertEqual(restore_response.status_code, 200)
@@ -596,6 +602,190 @@ class TestCourseSaveAPI(unittest.TestCase):
         self.assertEqual(user_points_response.status_code, 200)
         # User 1 wrote two posts/replies (+20); the removed like no longer contributes points.
         self.assertEqual(user_points_response.json()["forum_points"], 20)
+
+    def _create_authorization_fixtures(self):
+        with self.session_factory() as db:
+            db.add_all(
+                [
+                    User(
+                        user_id=1,
+                        user_first_name="Ada",
+                        user_last_name="Lovelace",
+                        user_email="ada@example.com",
+                        password_hash="hashed-password",
+                    ),
+                    User(
+                        user_id=2,
+                        user_first_name="Grace",
+                        user_last_name="Hopper",
+                        user_email="grace@example.com",
+                        password_hash="hashed-password",
+                    ),
+                    Course(
+                        course_id="CS101",
+                        title="Computer Science",
+                        description="Course notes.",
+                        subject="Computer Science",
+                        year=2026,
+                    ),
+                ]
+            )
+            db.commit()
+
+    def test_personal_course_operations_require_authentication(self):
+        self._create_authorization_fixtures()
+        self.client.cookies.clear()
+
+        base = "/api/v1/courses"
+
+        operations = [
+            ("get", "/saved?user_id=1"),
+            ("get", "/search?savedOnly=true&user_id=1"),
+            ("get", "/CS101/saved?user_id=1"),
+            ("post", "/CS101/save?user_id=1"),
+            ("delete", "/CS101/save?user_id=1"),
+            ("post", "/CS101/archive?user_id=1"),
+            ("delete", "/CS101/archive?user_id=1"),
+            ("get", "/users/1/saved-courses"),
+            ("post", "/users/1/courses/CS101"),
+            ("delete", "/users/1/courses/CS101"),
+            ("get", "/CS101/members"),
+        ]
+
+        for method, route in operations:
+            with self.subTest(method=method, route=route):
+                response = getattr(self.client, method)(base + route)
+                self.assertEqual(response.status_code, 401)
+
+        self.assertEqual(self.client.get(base + "/search").status_code, 200)
+        self.assertEqual(self.client.get(base + "/CS101").status_code, 200)
+
+    def test_saved_course_operations_are_account_scoped(self):
+        self._create_authorization_fixtures()
+
+        self._authenticate(1)
+        self.assertEqual(
+            self.client.post("/api/v1/courses/CS101/save").status_code,
+            200,
+        )
+
+        self._authenticate(2)
+
+        base = "/api/v1/courses"
+        personal_routes = [
+            "/saved?user_id=1",
+            "/search?savedOnly=true&user_id=1",
+            "/CS101/saved?user_id=1",
+            "/users/1/saved-courses",
+        ]
+
+        for route in personal_routes:
+            with self.subTest(route=route):
+                self.assertEqual(self.client.get(base + route).status_code, 403)
+
+        self.assertEqual(self.client.get(base + "/saved").json(), [])
+
+        self._authenticate(1)
+
+        with self.session_factory() as db:
+            membership = db.scalar(select(UserCourseSave).where(UserCourseSave.user_id == 1))
+            self.assertIsNotNone(membership)
+            self.assertFalse(membership.is_archived)
+
+    def test_course_mutations_validate_requested_account(self):
+        self._create_authorization_fixtures()
+        self._authenticate(1)
+
+        base = "/api/v1/courses"
+
+        self.assertEqual(self.client.post(base + "/CS101/save").status_code, 200)
+
+        self._authenticate(2)
+
+        for method, route in (
+            ("post", "/CS101/save"),
+            ("delete", "/CS101/save"),
+            ("post", "/CS101/archive"),
+            ("delete", "/CS101/archive"),
+        ):
+            with self.subTest(method=method, route=route):
+                response = self.client.request(
+                    method,
+                    base + route,
+                    params={"user_id": 1},
+                )
+                self.assertEqual(response.status_code, 403)
+
+                response = self.client.request(
+                    method,
+                    base + route,
+                    json={"user_id": 1},
+                )
+                self.assertEqual(response.status_code, 403)
+
+                response = self.client.request(
+                    method,
+                    base + route,
+                    params={"user_id": 1},
+                    json={"user_id": 2},
+                )
+                self.assertEqual(response.status_code, 403)
+
+        for method in ("post", "delete"):
+            response = getattr(self.client, method)(base + "/users/1/courses/CS101")
+            self.assertEqual(response.status_code, 403)
+
+        with self.session_factory() as db:
+            memberships = db.scalars(select(UserCourseSave)).all()
+            self.assertEqual(len(memberships), 1)
+            self.assertEqual(memberships[0].user_id, 1)
+            self.assertFalse(memberships[0].is_archived)
+
+    def test_session_based_course_operations_and_member_privacy(self):
+        self._create_authorization_fixtures()
+        self._authenticate(1)
+
+        base = "/api/v1/courses"
+
+        saved = self.client.post(base + "/CS101/save")
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()["user_id"], 1)
+
+        archived = self.client.post(base + "/CS101/archive")
+        self.assertEqual(archived.status_code, 200)
+        self.assertEqual(archived.json()["user_id"], 1)
+        self.assertTrue(archived.json()["archived"])
+
+        restored = self.client.delete(base + "/CS101/archive")
+        self.assertEqual(restored.status_code, 200)
+        self.assertFalse(restored.json()["archived"])
+
+        self.assertTrue(self.client.get(base + "/CS101/saved").json()["saved"])
+
+        legacy = self.client.get(base + "/users/1/saved-courses")
+        self.assertEqual(legacy.status_code, 200)
+        self.assertEqual(len(legacy.json()), 1)
+
+        self._authenticate(2)
+
+        members = self.client.get(base + "/CS101/members")
+        self.assertEqual(members.status_code, 200)
+        self.assertEqual(len(members.json()), 1)
+
+        self.assertEqual(
+            set(members.json()[0]),
+            {"user_id", "public_id", "first_name", "last_name", "full_name"},
+        )
+
+        self._authenticate(1)
+
+        removed = self.client.delete(base + "/users/1/courses/CS101")
+        self.assertEqual(removed.status_code, 200)
+        self.assertFalse(removed.json()["saved"])
+
+        saved_again = self.client.post(base + "/users/1/courses/CS101")
+        self.assertEqual(saved_again.status_code, 200)
+        self.assertTrue(saved_again.json()["saved"])
 
 
 if __name__ == "__main__":

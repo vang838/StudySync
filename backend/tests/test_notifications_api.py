@@ -147,19 +147,32 @@ class TestNotificationsAPI(unittest.TestCase):
                 password_hash=hash_password("password123"),
             )
             db.add(replying_user)
-            db.add(Course(
-                course_id="CS101",
-                title="Intro to Computer Science",
-                description="Foundations of programming.",
-                subject="Computer Science",
-                year=2025,
-            ))
+            db.add(
+                Course(
+                    course_id="CS101",
+                    title="Intro to Computer Science",
+                    description="Foundations of programming.",
+                    subject="Computer Science",
+                    year=2025,
+                )
+            )
             db.commit()
             db.refresh(replying_user)
             replying_user_id = replying_user.user_id
 
-        self.client.post("/api/v1/courses/CS101/save?user_id=1")
-        self.client.post(f"/api/v1/courses/CS101/save?user_id={replying_user_id}")
+        self.assertEqual(
+            self.client.post("/api/v1/courses/CS101/save").status_code,
+            200,
+        )
+
+        app.dependency_overrides[get_current_user] = lambda: self._load_user(replying_user_id)
+
+        self.assertEqual(
+            self.client.post("/api/v1/courses/CS101/save").status_code,
+            200,
+        )
+
+        app.dependency_overrides[get_current_user] = lambda: self._load_user(self.user.user_id)
 
         root_response = self.client.post(
             "/api/v1/courses/CS101/forum/posts",
@@ -201,13 +214,15 @@ class TestNotificationsAPI(unittest.TestCase):
                 password_hash=hash_password("password123"),
             )
             db.add(member)
-            db.add(Course(
-                course_id="CS101",
-                title="Intro to Computer Science",
-                description="Foundations of programming.",
-                subject="Computer Science",
-                year=2025,
-            ))
+            db.add(
+                Course(
+                    course_id="CS101",
+                    title="Intro to Computer Science",
+                    description="Foundations of programming.",
+                    subject="Computer Science",
+                    year=2025,
+                )
+            )
             db.commit()
             db.refresh(member)
             member_id = member.user_id
@@ -220,10 +235,12 @@ class TestNotificationsAPI(unittest.TestCase):
             )
             db.add(document)
             db.flush()
-            db.add(DocumentOwnerRecord(
-                document_id=document.document_id,
-                user_id=self.user.user_id,
-            ))
+            db.add(
+                DocumentOwnerRecord(
+                    document_id=document.document_id,
+                    user_id=self.user.user_id,
+                )
+            )
             db.commit()
 
         unpublish_response = self.client.patch(
@@ -233,10 +250,14 @@ class TestNotificationsAPI(unittest.TestCase):
         self.assertEqual(unpublish_response.status_code, 200)
 
         with self.session_factory() as db:
-            count = db.query(Notification).filter(
-                Notification.type == "course_file_upload",
-                Notification.user_id == member_id,
-            ).count()
+            count = (
+                db.query(Notification)
+                .filter(
+                    Notification.type == "course_file_upload",
+                    Notification.user_id == member_id,
+                )
+                .count()
+            )
             self.assertEqual(count, 0)
 
         publish_response = self.client.patch(
@@ -264,19 +285,32 @@ class TestNotificationsAPI(unittest.TestCase):
                 password_hash=hash_password("password123"),
             )
             db.add(saved_member)
-            db.add(Course(
-                course_id="CS101",
-                title="Intro to Computer Science",
-                description="Foundations of programming.",
-                subject="Computer Science",
-                year=2025,
-            ))
+            db.add(
+                Course(
+                    course_id="CS101",
+                    title="Intro to Computer Science",
+                    description="Foundations of programming.",
+                    subject="Computer Science",
+                    year=2025,
+                )
+            )
             db.commit()
             db.refresh(saved_member)
             saved_member_id = saved_member.user_id
 
-        self.client.post("/api/v1/courses/CS101/save?user_id=1")
-        self.client.post(f"/api/v1/courses/CS101/save?user_id={saved_member_id}")
+        self.assertEqual(
+            self.client.post("/api/v1/courses/CS101/save").status_code,
+            200,
+        )
+
+        app.dependency_overrides[get_current_user] = lambda: self._load_user(saved_member_id)
+
+        self.assertEqual(
+            self.client.post("/api/v1/courses/CS101/save").status_code,
+            200,
+        )
+
+        app.dependency_overrides[get_current_user] = lambda: self._load_user(self.user.user_id)
 
         response = self.client.post(
             "/api/v1/courses/CS101/forum/posts",

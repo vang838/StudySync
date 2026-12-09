@@ -61,10 +61,29 @@ def _serialize_user(user: User) -> dict:
         "first_name": user.user_first_name,
         "last_name": user.user_last_name,
         "full_name": f"{user.user_first_name} {user.user_last_name}".strip(),
-        "email": user.user_email,
-        "created_at": user.created_at,
-        "updated_at": user.updated_at,
     }
+
+
+def _resolve_saved_course_user(
+    current_user: User | None,
+    *requested_user_ids: int | None,
+) -> int:
+    if current_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
+
+    if any(
+        user_id is not None and user_id != current_user.user_id
+        for user_id in requested_user_ids
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You may only manage your own saved courses.",
+        )
+
+    return current_user.user_id
 
 
 def _get_course_or_404(db: Session, course_id: str) -> Course:
@@ -321,9 +340,10 @@ def search_courses(
     professor: str | None = Query(None, description="Filter by professor/instructor name"),
     year: int | None = Query(None, ge=1900, le=3000, description="Filter by course year."),
     savedOnly: bool = Query(False, description="When true, only courses saved by the user are returned."),
-    user_id: int | None = Query(None, ge=1, description="Required when savedOnly is true."),
+    user_id: int | None = Query(None, ge=1, description="Optional account ID for saved-course filtering."),
     page: int = Query(1, ge=1, description="1-based page number."),
     per_page: int = Query(24, ge=1, le=100, description="Results per page."),
+    current_user: User | None = Depends(get_optional_current_user),
 ) -> dict:
     """
     Searches the course catalog by querying the database.
@@ -342,11 +362,16 @@ def search_courses(
     if year is not None:
         search_filters["year"] = year
 
+    resolved_user_id = (
+        _resolve_saved_course_user(current_user, user_id)
+        if savedOnly else None
+    )
+
     courses, total_count = _search_courses(
         db,
         search_filters,
         saved_only=savedOnly,
-        user_id=user_id,
+        user_id=resolved_user_id,
         page=page,
         per_page=per_page,
     )
@@ -825,7 +850,7 @@ def unlike_forum_post(
 
 @router.get("/saved")
 def list_saved_courses(
-    user_id: int = Query(..., ge=1, description="User whose saved courses to fetch."),
+    user_id: int | None = Query(default=None, ge=1, description="Optional account ID."),
     include_archived: bool = Query(
         False,
         description="When true, include archived courses saved by the user.",
@@ -833,9 +858,8 @@ def list_saved_courses(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> List[dict]:
-    if user_id != current_user.user_id:
-        raise HTTPException(status_code=403, detail="You may only access your own saved courses.")
-    user = _get_user_or_404(db, user_id)
+    resolved_user_id = _resolve_saved_course_user(current_user, user_id)
+    user = _get_user_or_404(db, resolved_user_id)
     query = (
         select(Course, UserCourseSave)
         .join(UserCourseSave, UserCourseSave.course_id == Course.course_id)
@@ -852,6 +876,7 @@ def list_saved_courses(
 def list_course_members(
     course_id: str,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> List[dict]:
     _get_course_or_404(db, course_id)
     members = db.scalars(
@@ -864,16 +889,27 @@ def list_course_members(
 
 
 @router.get("/users/{user_id}/saved-courses")
-def list_user_saved_courses(user_id: int, db: Session = Depends(get_db)) -> List[dict]:
-    return list_saved_courses(user_id=user_id, db=db)
+def list_user_saved_courses(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> List[dict]:
+    return list_saved_courses(
+        user_id=user_id,
+        include_archived=False,
+        db=db,
+        current_user=current_user,
+    )
 
 
 @router.get("/{course_id}/saved")
 def is_course_saved(
     course_id: str,
-    user_id: int = Query(..., ge=1, description="User to check against."),
+    user_id: int | None = Query(default=None, ge=1, description="Optional account ID."),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> dict:
+    user_id = _resolve_saved_course_user(current_user, user_id)
     _get_course_or_404(db, course_id)
     _get_user_or_404(db, user_id)
     saved = db.scalar(
@@ -892,13 +928,13 @@ def save_course_for_user(
     payload: SaveCourseRequest | None = None,
     db: Session = Depends(get_db),
     user_id: int | None = Query(default=None, ge=1, description="User ID to associate the course with."),
+    current_user: User = Depends(get_current_user),
 ) -> dict:
-    resolved_user_id = (payload.user_id if payload else user_id)
-    if resolved_user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A user_id is required to save a course.",
-        )
+    resolved_user_id = _resolve_saved_course_user(
+        current_user,
+        user_id,
+        payload.user_id if payload is not None else None,
+    )
 
     course = _get_course_or_404(db, course_id)
     user = _get_user_or_404(db, resolved_user_id)
@@ -944,13 +980,13 @@ def unsave_course_for_user(
     payload: SaveCourseRequest | None = None,
     db: Session = Depends(get_db),
     user_id: int | None = Query(default=None, ge=1, description="User ID to remove the saved relationship from."),
+    current_user: User = Depends(get_current_user),
 ) -> dict:
-    resolved_user_id = (payload.user_id if payload else user_id)
-    if resolved_user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A user_id is required to unsave a course.",
-        )
+    resolved_user_id = _resolve_saved_course_user(
+        current_user,
+        user_id,
+        payload.user_id if payload is not None else None,
+    )
 
     _get_course_or_404(db, course_id)
     _get_user_or_404(db, resolved_user_id)
@@ -985,13 +1021,13 @@ def archive_saved_course_for_user(
     payload: SaveCourseRequest | None = None,
     db: Session = Depends(get_db),
     user_id: int | None = Query(default=None, ge=1, description="User ID whose saved course should be archived."),
+    current_user: User = Depends(get_current_user),
 ) -> dict:
-    resolved_user_id = (payload.user_id if payload else user_id)
-    if resolved_user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A user_id is required to archive a course.",
-        )
+    resolved_user_id = _resolve_saved_course_user(
+        current_user,
+        user_id,
+        payload.user_id if payload is not None else None,
+    )
 
     _get_course_or_404(db, course_id)
     _get_user_or_404(db, resolved_user_id)
@@ -1022,7 +1058,7 @@ def archive_saved_course_for_user(
     return {
         "message": "Course archived successfully.",
         "course_id": course_id,
-        "user_id": user_id,
+        "user_id": resolved_user_id,
         "archived": True,
     }
 
@@ -1033,13 +1069,13 @@ def unarchive_saved_course_for_user(
     payload: SaveCourseRequest | None = None,
     db: Session = Depends(get_db),
     user_id: int | None = Query(default=None, ge=1, description="User ID whose archived course should be restored."),
+    current_user: User = Depends(get_current_user),
 ) -> dict:
-    resolved_user_id = (payload.user_id if payload else user_id)
-    if resolved_user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A user_id is required to unarchive a course.",
-        )
+    resolved_user_id = _resolve_saved_course_user(
+        current_user,
+        user_id,
+        payload.user_id if payload is not None else None,
+    )
 
     _get_course_or_404(db, course_id)
     _get_user_or_404(db, resolved_user_id)
@@ -1080,8 +1116,15 @@ def save_course_by_user_route(
     user_id: int,
     course_id: str,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> dict:
-    return save_course_for_user(course_id=course_id, payload=SaveCourseRequest(user_id=user_id), db=db)
+    return save_course_for_user(
+        course_id=course_id,
+        payload=SaveCourseRequest(user_id=user_id),
+        db=db,
+        user_id=None,
+        current_user=current_user,
+    )
 
 
 @router.delete("/users/{user_id}/courses/{course_id}")
@@ -1089,8 +1132,15 @@ def unsave_course_by_user_route(
     user_id: int,
     course_id: str,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> dict:
-    return unsave_course_for_user(course_id=course_id, payload=SaveCourseRequest(user_id=user_id), db=db)
+    return unsave_course_for_user(
+        course_id=course_id,
+        payload=SaveCourseRequest(user_id=user_id),
+        db=db,
+        user_id=None,
+        current_user=current_user,
+    )
 
 
 @router.get("/{course_id}")
