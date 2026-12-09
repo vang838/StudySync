@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from src.adapters.email.smtp_password_reset import SMTPPasswordResetEmailAdapter
 from src.api.dependencies import get_current_user
+from src.api.password_recovery_limits import enforce_password_recovery_limit
 from src.application.password_recovery_service import (
     InvalidPasswordResetTokenError,
     PasswordRecoveryService,
@@ -44,6 +45,8 @@ def forgotpassword(
     db: Session = Depends(get_db),
     sender: PasswordResetEmailPort = Depends(get_password_reset_sender),
 ) -> dict:
+    enforce_password_recovery_limit(db, action="forgot", subject=str(payload.email))
+
     service = PasswordRecoveryService(
         db=db,
         email_sender=sender,
@@ -61,6 +64,8 @@ def forgotpassword(
 
 @router.post("/resetpassword")
 def resetpassword(payload: PasswordResetRequest, db: Session = Depends(get_db)) -> dict:
+    enforce_password_recovery_limit(db, action="reset", subject=payload.token)
+
     service = PasswordRecoveryService(
         db=db,
         email_sender=get_password_reset_sender(),
@@ -83,9 +88,7 @@ def login(payload: AuthLoginRequest, db: Session = Depends(get_db)):
     email = str(payload.email).strip().lower()
     existing_user = db.scalar(select(User).where(User.user_email == email))
 
-    if not existing_user or not verify_password(
-        payload.password, existing_user.password_hash
-    ):
+    if not existing_user or not verify_password(payload.password, existing_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -107,9 +110,7 @@ def login(payload: AuthLoginRequest, db: Session = Depends(get_db)):
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
 def signup(payload: AuthRegisterRequest, db: Session = Depends(get_db)):
-    existing_user = db.scalar(
-        select(User).where(User.user_email == payload.email)
-    )
+    existing_user = db.scalar(select(User).where(User.user_email == payload.email))
 
     if existing_user:
         raise HTTPException(

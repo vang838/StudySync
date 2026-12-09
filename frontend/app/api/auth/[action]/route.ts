@@ -42,6 +42,14 @@ export async function POST(
         'content-type': response.headers.get('content-type') ?? 'application/json',
       },
     });
+    const retryAfter = response.headers.get('retry-after');
+
+    if (retryAfter !== null) {
+      nextResponse.headers.set('Retry-After', retryAfter);
+    }
+
+    nextResponse.headers.set('Cache-Control', 'no-store');
+
     if (action === 'login' || action === 'signup') {
       const body = JSON.parse(text) as { access_token?: string };
       if (body.access_token) {

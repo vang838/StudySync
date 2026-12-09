@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -233,6 +234,82 @@ class TestAuthAPI(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 422)
+
+    def test_forgotpassword_enforces_equal_account_limits(self):
+        self._create_user()
+
+        with patch(
+            "src.application.password_recovery_rate_limit.time",
+            return_value=1000,
+        ):
+            for _ in range(3):
+                existing = self.client.post(
+                    "/api/v1/auth/forgotpassword",
+                    json={"email": "ada@example.com"},
+                )
+                unknown = self.client.post(
+                    "/api/v1/auth/forgotpassword",
+                    json={"email": "unknown@example.com"},
+                )
+
+                self.assertEqual(existing.status_code, 200)
+                self.assertEqual(unknown.status_code, 200)
+                self.assertEqual(existing.json(), unknown.json())
+
+            existing = self.client.post(
+                "/api/v1/auth/forgotpassword",
+                json={"email": "ada@example.com"},
+            )
+            unknown = self.client.post(
+                "/api/v1/auth/forgotpassword",
+                json={"email": "unknown@example.com"},
+            )
+
+            self.assertEqual(existing.status_code, 429)
+            self.assertEqual(unknown.status_code, 429)
+            self.assertEqual(existing.json(), unknown.json())
+            self.assertEqual(existing.headers["Retry-After"], "900")
+            self.assertEqual(unknown.headers["Retry-After"], "900")
+            self.assertEqual(len(self.email_sender.sent_links), 3)
+
+    def test_resetpassword_enforces_token_limit(self):
+        with patch(
+            "src.application.password_recovery_rate_limit.time",
+            return_value=1000,
+        ):
+            payload = {
+                "token": "invalid-token",
+                "password": "New-password-456!",
+            }
+
+            for _ in range(5):
+                response = self.client.post("/api/v1/auth/resetpassword", json=payload)
+                self.assertEqual(response.status_code, 400)
+
+            response = self.client.post("/api/v1/auth/resetpassword", json=payload)
+
+            self.assertEqual(response.status_code, 429)
+            self.assertEqual(response.headers["Retry-After"], "900")
+
+            payload["token"] = "another-invalid-token"
+
+            response = self.client.post("/api/v1/auth/resetpassword", json=payload)
+            self.assertEqual(response.status_code, 400)
+
+    def test_rate_limit_database_failure_blocks_recovery(self):
+        self._create_user()
+
+        with patch(
+            "src.api.password_recovery_limits.check_password_recovery_limit",
+            side_effect=SQLAlchemyError("Database unavailable"),
+        ):
+            response = self.client.post(
+                "/api/v1/auth/forgotpassword",
+                json={"email": "ada@example.com"},
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.email_sender.sent_links, [])
 
 
 if __name__ == "__main__":

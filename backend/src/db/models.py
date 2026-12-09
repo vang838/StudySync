@@ -679,3 +679,16 @@ class DocumentChunkRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     ingestion_job: Mapped["IngestionJobRecord"] = relationship(back_populates="chunks")
+
+
+class PasswordRecoveryRateLimitRecord(Base):
+    __tablename__ = "password_recovery_rate_limits"
+
+    __table_args__ = (
+        CheckConstraint("request_count > 0", name="ck_password_recovery_rate_limit_count"),
+    )
+
+    scope: Mapped[str] = mapped_column(String(32), primary_key=True)
+    subject_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
