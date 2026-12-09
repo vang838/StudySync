@@ -36,7 +36,7 @@ class TestCourseSaveAPI(unittest.TestCase):
         self.client = TestClient(app)
 
     def _authenticate(self, user_id: int) -> None:
-        self.client.cookies.set("studysync_session", create_session_token(user_id))
+        self.client.cookies.set("studysync_session", create_session_token(user_id, password_hash="hashed-password"))
 
     def tearDown(self):
         self.client.close()

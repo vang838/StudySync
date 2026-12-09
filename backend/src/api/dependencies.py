@@ -34,7 +34,7 @@ from src.ports.embedding import EmbeddingPort
 
 from fastapi import Cookie, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from src.core.security import get_session_user_id
+from src.core.security import get_session_user_id, verify_session_token
 from src.db.models import User
 
 from pinecone import Pinecone
@@ -69,8 +69,8 @@ def get_current_user(
     studysync_session: str | None = Cookie(default=None),
     db: Session = Depends(get_db),
 ) -> User:
-    user_id = get_session_user_id(studysync_session)
-    user = db.get(User, user_id) if user_id is not None else None
+    user = get_optional_current_user(studysync_session, db)
+
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -84,7 +84,16 @@ def get_optional_current_user(
     db: Session = Depends(get_db),
 ) -> User | None:
     user_id = get_session_user_id(studysync_session)
-    return db.get(User, user_id) if user_id is not None else None
+
+    if user_id is None:
+        return None
+
+    user = db.get(User, user_id)
+
+    if user is None or not verify_session_token(studysync_session, user):
+        return None
+
+    return user
 
 
 def get_embedding_port() -> Generator[EmbeddingPort, None, None]:

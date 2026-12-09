@@ -33,29 +33,57 @@ class TestPublicForum(unittest.TestCase):
         now = datetime.now(timezone.utc)
 
         with self.session_factory() as db:
-            db.add_all([
-                User(user_id=1, user_first_name="Ada", user_last_name="Lovelace",
-                     user_email="ada@example.com", password_hash="test-hash"),
-                User(user_id=2, user_first_name="Grace", user_last_name="Hopper",
-                     user_email="grace@example.com", password_hash="test-hash"),
-                Course(course_id="CS101", title="Computer Science",
-                       subject="Computer Science", year=2026),
-                UserCourseSave(user_id=1, course_id="CS101"),
-            ])
+            db.add_all(
+                [
+                    User(
+                        user_id=1,
+                        user_first_name="Ada",
+                        user_last_name="Lovelace",
+                        user_email="ada@example.com",
+                        password_hash="test-hash",
+                    ),
+                    User(
+                        user_id=2,
+                        user_first_name="Grace",
+                        user_last_name="Hopper",
+                        user_email="grace@example.com",
+                        password_hash="test-hash",
+                    ),
+                    Course(course_id="CS101", title="Computer Science", subject="Computer Science", year=2026),
+                    UserCourseSave(user_id=1, course_id="CS101"),
+                ]
+            )
             db.commit()
 
-            db.add_all([
-                CourseForumPost(post_id=1, course_id="CS101", user_id=1,
-                                content="Older discussion", created_at=now - timedelta(days=10)),
-                CourseForumPost(post_id=2, course_id="CS101", user_id=1,
-                                content="Newer discussion", created_at=now - timedelta(days=3)),
-            ])
+            db.add_all(
+                [
+                    CourseForumPost(
+                        post_id=1,
+                        course_id="CS101",
+                        user_id=1,
+                        content="Older discussion",
+                        created_at=now - timedelta(days=10),
+                    ),
+                    CourseForumPost(
+                        post_id=2,
+                        course_id="CS101",
+                        user_id=1,
+                        content="Newer discussion",
+                        created_at=now - timedelta(days=3),
+                    ),
+                ]
+            )
             db.commit()
 
             db.add(
-                CourseForumPost(post_id=3, course_id="CS101", user_id=2,
-                                parent_post_id=1, content="Recent reply",
-                                created_at=now - timedelta(days=1))
+                CourseForumPost(
+                    post_id=3,
+                    course_id="CS101",
+                    user_id=2,
+                    parent_post_id=1,
+                    content="Recent reply",
+                    created_at=now - timedelta(days=1),
+                )
             )
             db.commit()
 
@@ -94,10 +122,8 @@ class TestPublicForum(unittest.TestCase):
 
     def test_guest_cannot_contribute(self):
         requests = [
-            ("POST", "/api/v1/courses/CS101/forum/posts",
-             {"user_id": 1, "content": "Guest post"}),
-            ("PUT", "/api/v1/courses/CS101/forum/posts/1",
-             {"user_id": 1, "content": "Edited"}),
+            ("POST", "/api/v1/courses/CS101/forum/posts", {"user_id": 1, "content": "Guest post"}),
+            ("PUT", "/api/v1/courses/CS101/forum/posts/1", {"user_id": 1, "content": "Edited"}),
             ("DELETE", "/api/v1/courses/CS101/forum/posts/1?user_id=1", None),
             ("POST", "/api/v1/courses/CS101/forum/posts/1/like?user_id=1", None),
             ("DELETE", "/api/v1/courses/CS101/forum/posts/1/like?user_id=1", None),
@@ -111,7 +137,7 @@ class TestPublicForum(unittest.TestCase):
                 self.assertEqual(response.status_code, 401)
 
     def test_authenticated_user_cannot_impersonate_another_user(self):
-        self.client.cookies.set("studysync_session", create_session_token(2))
+        self.client.cookies.set("studysync_session", create_session_token(2, password_hash="test-hash"))
 
         response = self.client.post(
             "/api/v1/courses/CS101/forum/posts",
@@ -123,7 +149,7 @@ class TestPublicForum(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_authenticated_course_member_can_post(self):
-        self.client.cookies.set("studysync_session", create_session_token(1))
+        self.client.cookies.set("studysync_session", create_session_token(1, password_hash="test-hash"))
 
         response = self.client.post(
             "/api/v1/courses/CS101/forum/posts",
@@ -133,7 +159,7 @@ class TestPublicForum(unittest.TestCase):
         self.assertEqual(response.json()["content"], "Authenticated post")
 
     def test_authenticated_nonmember_cannot_post(self):
-        self.client.cookies.set("studysync_session", create_session_token(2))
+        self.client.cookies.set("studysync_session", create_session_token(2, password_hash="test-hash"))
 
         response = self.client.post(
             "/api/v1/courses/CS101/forum/posts",
@@ -145,7 +171,7 @@ class TestPublicForum(unittest.TestCase):
         response = self.client.get("/api/v1/auth/me")
         self.assertEqual(response.status_code, 401)
 
-        self.client.cookies.set("studysync_session", create_session_token(1))
+        self.client.cookies.set("studysync_session", create_session_token(1, password_hash="test-hash"))
         response = self.client.get("/api/v1/auth/me")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"user_id": 1})

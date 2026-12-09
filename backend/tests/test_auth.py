@@ -311,6 +311,149 @@ class TestAuthAPI(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.email_sender.sent_links, [])
 
+    def _login(self, password="Old-password-123!"):
+        response = self.client.post(
+            "/api/v1/auth/login",
+            json={"email": "ada@example.com", "password": password},
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.json()["access_token"]
+
+    def _authenticate(self, token):
+        self.client.cookies.clear()
+        self.client.cookies.set("studysync_session", token)
+
+    def test_password_reset_invalidates_existing_sessions(self):
+        self._create_user()
+
+        sessions = [self._login(), self._login()]
+        self.assertNotEqual(*sessions)
+
+        self._authenticate(sessions[0])
+        self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 200)
+
+        reset_token = self._request_reset_token()
+
+        response = self.client.post(
+            "/api/v1/auth/resetpassword",
+            json={"token": reset_token, "password": "New-password-456!"},
+        )
+        self.assertEqual(response.status_code, 200)
+
+        for index, session in enumerate(sessions):
+            with self.subTest(session=index):
+                self._authenticate(session)
+                self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 401)
+
+        self._authenticate(self._login("New-password-456!"))
+        self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 200)
+
+    def test_authenticated_password_change_invalidates_sessions(self):
+        self._create_user()
+        old_session = self._login()
+        self._authenticate(old_session)
+
+        user_id = self.client.get("/api/v1/auth/me").json()["user_id"]
+
+        response = self.client.put(
+            f"/api/v1/users/{user_id}",
+            json={
+                "first_name": "Ada",
+                "last_name": "Lovelace",
+                "email": "ada@example.com",
+                "password": "New-password-456!",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["session_invalidated"])
+        self.assertIn("studysync_session=", response.headers["set-cookie"])
+
+        self._authenticate(old_session)
+        self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 401)
+
+        self._authenticate(self._login("New-password-456!"))
+        self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 200)
+
+    def test_profile_update_preserves_existing_session(self):
+        self._create_user()
+        self._authenticate(self._login())
+
+        user_id = self.client.get("/api/v1/auth/me").json()["user_id"]
+
+        response = self.client.put(
+            f"/api/v1/users/{user_id}",
+            json={
+                "first_name": "Augusta",
+                "last_name": "Lovelace",
+                "email": "ada@example.com",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["session_invalidated"])
+        self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 200)
+
+    def test_expired_session_is_rejected(self):
+        self._create_user()
+
+        with patch("src.core.security.time.time", return_value=1000):
+            session = self._login()
+
+        self._authenticate(session)
+
+        with patch(
+            "src.core.security.time.time",
+            return_value=1000 + 7 * 24 * 60 * 60,
+        ):
+            self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 401)
+
+    def test_modified_session_is_rejected(self):
+        self._create_user()
+
+        session = self._login()
+        replacement = "a" if session[-1] != "a" else "b"
+
+        self._authenticate(session[:-1] + replacement)
+        self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 401)
+
+    def test_logout_clears_session_cookie(self):
+        self._create_user()
+        self._authenticate(self._login())
+
+        response = self.client.post("/api/v1/auth/logout")
+
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+
+        cookies = response.headers.get_list("set-cookie")
+
+        self.assertTrue(any(cookie.startswith("studysync_session=") and "Max-Age=0" in cookie for cookie in cookies))
+
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 401)
+
+    def test_signup_issues_valid_session(self):
+        response = self.client.post(
+            "/api/v1/auth/signup",
+            json={
+                "first_name": "Grace",
+                "last_name": "Hopper",
+                "email": "grace@example.com",
+                "password": "Strong-password-123!",
+            },
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self._authenticate(response.json()["access_token"])
+
+        authenticated = self.client.get("/api/v1/auth/me")
+        self.assertEqual(authenticated.status_code, 200)
+        self.assertEqual(
+            authenticated.json()["user_id"],
+            response.json()["user"]["user_id"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -222,11 +222,9 @@ export default function UserProfilePage({
         return;
       }
 
-      setPassword("");
-      setConfirmPassword("");
-      setPasswordValidationAttempted(false);
-      setPasswordToast({ type: "success", message: "Password updated successfully." });
-      window.dispatchEvent(new Event("studysync:password-updated"));
+      localStorage.removeItem("user_id");
+      localStorage.removeItem("auth_session");
+      window.location.replace("/auth/signin");
     } catch {
       setPasswordToast({ type: "error", message: "Network error. Please try again." });
     }

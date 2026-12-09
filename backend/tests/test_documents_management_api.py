@@ -74,7 +74,9 @@ class TestDocumentsManagementApi(TestCase):
         app.dependency_overrides[get_object_storage] = lambda: self.storage
 
         self.client = TestClient(app)
-        self.client.cookies.set("studysync_session", create_session_token(self.user.user_id))
+        self.client.cookies.set(
+            "studysync_session", create_session_token(self.user.user_id, password_hash=self.user.password_hash)
+        )
 
     def tearDown(self):
         self.client.close()
@@ -228,7 +230,9 @@ class TestDocumentsManagementApi(TestCase):
         return user
 
     def _authenticate_as(self, user):
-        self.client.cookies.set("studysync_session", create_session_token(user.user_id))
+        self.client.cookies.set(
+            "studysync_session", create_session_token(user.user_id, password_hash=user.password_hash)
+        )
 
     def _insert_access_test_document(self, is_published=False):
         self._insert_document(

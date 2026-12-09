@@ -92,22 +92,24 @@ class TestChatAPI(unittest.TestCase):
         self.fake_assistant_service = FakeAssistantService()
 
         with self.session_factory() as db:
-            db.add_all([
-                User(
-                    user_id=1,
-                    user_first_name="First",
-                    user_last_name="Student",
-                    user_email="first@example.com",
-                    password_hash="unused-test-hash",
-                ),
-                User(
-                    user_id=2,
-                    user_first_name="Second",
-                    user_last_name="Student",
-                    user_email="second@example.com",
-                    password_hash="unused-test-hash",
-                ),
-            ])
+            db.add_all(
+                [
+                    User(
+                        user_id=1,
+                        user_first_name="First",
+                        user_last_name="Student",
+                        user_email="first@example.com",
+                        password_hash="unused-test-hash",
+                    ),
+                    User(
+                        user_id=2,
+                        user_first_name="Second",
+                        user_last_name="Student",
+                        user_email="second@example.com",
+                        password_hash="unused-test-hash",
+                    ),
+                ]
+            )
             db.commit()
 
         app = FastAPI()
@@ -124,7 +126,7 @@ class TestChatAPI(unittest.TestCase):
             yield db
 
     def authenticate(self, user_id: int):
-        self.client.cookies.set("studysync_session", create_session_token(user_id))
+        self.client.cookies.set("studysync_session", create_session_token(user_id, password_hash="unused-test-hash"))
 
     def create_chat(self, question: str, course_id: str | None = None, conversation_id: str | None = None):
         payload = {"question": question}
@@ -171,9 +173,7 @@ class TestChatAPI(unittest.TestCase):
             conversation = db.get(ChatConversationRecord, data["conversation_id"])
             self.assertEqual(conversation.user_id, 1)
             assessment = db.scalar(
-                select(ChatEvidenceAssessmentRecord).where(
-                    ChatEvidenceAssessmentRecord.chat_id == data["chat_id"]
-                )
+                select(ChatEvidenceAssessmentRecord).where(ChatEvidenceAssessmentRecord.chat_id == data["chat_id"])
             )
             self.assertIsNotNone(assessment)
 
@@ -220,15 +220,18 @@ class TestChatAPI(unittest.TestCase):
 
         self.assertEqual(chat_ids, [first["chat_id"], second["chat_id"]])
         self.assertEqual(len(self.fake_assistant_service.calls), 2)
-        self.assertEqual(self.fake_assistant_service.history_calls, [
-            [],
+        self.assertEqual(
+            self.fake_assistant_service.history_calls,
             [
-                ConversationTurn(
-                    question="Pizza is my favorite food.",
-                    answer="Generated answer: Pizza is my favorite food.",
-                )
+                [],
+                [
+                    ConversationTurn(
+                        question="Pizza is my favorite food.",
+                        answer="Generated answer: Pizza is my favorite food.",
+                    )
+                ],
             ],
-        ])
+        )
 
     def test_new_chat_creates_a_separate_conversation(self):
         first = self.create_chat("First question").json()
@@ -324,19 +327,23 @@ class TestChatAPI(unittest.TestCase):
             )
             db.add(legacy)
             db.flush()
-            db.add(ChatEvidenceAssessmentRecord(
-                chat_id=legacy.chat_id,
-                mode="general",
-                evidence_status="not_applicable",
-                citations=[ExternalCitation(
-                    evidence_id="external:legacy:private",
-                    claim_ids=[],
-                    provider="searxng",
-                    title="Legacy source",
-                    url="https://example.com/private",
-                ).model_dump(mode="json")],
-                claims=[],
-            ))
+            db.add(
+                ChatEvidenceAssessmentRecord(
+                    chat_id=legacy.chat_id,
+                    mode="general",
+                    evidence_status="not_applicable",
+                    citations=[
+                        ExternalCitation(
+                            evidence_id="external:legacy:private",
+                            claim_ids=[],
+                            provider="searxng",
+                            title="Legacy source",
+                            url="https://example.com/private",
+                        ).model_dump(mode="json")
+                    ],
+                    claims=[],
+                )
+            )
             db.commit()
             legacy_id = legacy.chat_id
 
@@ -408,15 +415,22 @@ class TestChatAPI(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(self.fake_assistant_service.calls[-1], (
-            "How does it relate to scheduling?", "CS537",
-        ))
-        self.assertEqual(self.fake_assistant_service.history_calls[-1], [
-            ConversationTurn(
-                question="What is a process?",
-                answer="Generated answer: What is a process?",
-            )
-        ])
+        self.assertEqual(
+            self.fake_assistant_service.calls[-1],
+            (
+                "How does it relate to scheduling?",
+                "CS537",
+            ),
+        )
+        self.assertEqual(
+            self.fake_assistant_service.history_calls[-1],
+            [
+                ConversationTurn(
+                    question="What is a process?",
+                    answer="Generated answer: What is a process?",
+                )
+            ],
+        )
 
 
 if __name__ == "__main__":

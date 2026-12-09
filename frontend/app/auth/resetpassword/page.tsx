@@ -74,6 +74,8 @@ function ResetPasswordForm() {
             }
 
             setSuccess(data.message ?? "Password reset successfully.");
+            localStorage.removeItem("user_id");
+            localStorage.removeItem("auth_session");
             router.replace("/auth/signin");
         } catch {
             setError("Network error. Please try again.");

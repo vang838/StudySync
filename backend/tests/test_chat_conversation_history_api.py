@@ -26,13 +26,15 @@ class FakeAssistantService:
             return AssistantResult(
                 answer=f"Course answer {self.calls}",
                 mode="course",
-                citations=[ExternalCitation(
-                    evidence_id=f"external:test:{self.calls}",
-                    claim_ids=[],
-                    provider="searxng",
-                    title=f"Source {self.calls}",
-                    url=f"https://example.com/{self.calls}",
-                )],
+                citations=[
+                    ExternalCitation(
+                        evidence_id=f"external:test:{self.calls}",
+                        claim_ids=[],
+                        provider="searxng",
+                        title=f"Source {self.calls}",
+                        url=f"https://example.com/{self.calls}",
+                    )
+                ],
                 evidence_status="sufficient",
             )
         return AssistantResult(answer=f"General answer {self.calls}", mode="general", citations=[])
@@ -50,12 +52,24 @@ class TestChatConversationHistoryAPI(unittest.TestCase):
         self.assistant = FakeAssistantService()
 
         with self.session_factory() as db:
-            db.add_all([
-                User(user_id=1, user_first_name="First", user_last_name="Student",
-                     user_email="first@example.com", password_hash="test-hash"),
-                User(user_id=2, user_first_name="Second", user_last_name="Student",
-                     user_email="second@example.com", password_hash="test-hash"),
-            ])
+            db.add_all(
+                [
+                    User(
+                        user_id=1,
+                        user_first_name="First",
+                        user_last_name="Student",
+                        user_email="first@example.com",
+                        password_hash="test-hash",
+                    ),
+                    User(
+                        user_id=2,
+                        user_first_name="Second",
+                        user_last_name="Student",
+                        user_email="second@example.com",
+                        password_hash="test-hash",
+                    ),
+                ]
+            )
             db.commit()
 
         app = FastAPI()
@@ -74,12 +88,14 @@ class TestChatConversationHistoryAPI(unittest.TestCase):
             yield db
 
     def authenticate(self, user_id):
-        self.client.cookies.set("studysync_session", create_session_token(user_id))
+        self.client.cookies.set("studysync_session", create_session_token(user_id, password_hash="test-hash"))
 
     def create_chat(self, question, course_id=None, conversation_id=None):
         payload = {"question": question}
-        if course_id is not None: payload["course_id"] = course_id
-        if conversation_id is not None: payload["conversation_id"] = conversation_id
+        if course_id is not None:
+            payload["course_id"] = course_id
+        if conversation_id is not None:
+            payload["conversation_id"] = conversation_id
         response = self.client.post("/api/v1/chat", json=payload)
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
@@ -97,12 +113,15 @@ class TestChatConversationHistoryAPI(unittest.TestCase):
         response = self.client.get("/api/v1/chat/conversations")
         self.assertEqual(response.status_code, 200)
         items = response.json()["items"]
-        self.assertEqual([item["conversation_id"] for item in items], [first["conversation_id"], second["conversation_id"]])
+        self.assertEqual(
+            [item["conversation_id"] for item in items], [first["conversation_id"], second["conversation_id"]]
+        )
         self.assertEqual([item["title"] for item in items], ["First question", "Second question"])
         self.assertEqual(self.assistant.calls, 3)
 
     def test_list_pagination(self):
-        for index in range(3): self.create_chat(f"Question {index}")
+        for index in range(3):
+            self.create_chat(f"Question {index}")
 
         first_page = self.client.get("/api/v1/chat/conversations?limit=2&offset=0")
         last_page = self.client.get("/api/v1/chat/conversations?limit=2&offset=2")
@@ -128,10 +147,16 @@ class TestChatConversationHistoryAPI(unittest.TestCase):
         detail = response.json()
         self.assertEqual(detail["course_id"], "CS537")
         self.assertEqual([turn["question"] for turn in detail["turns"]], ["What is a process?", "How is it scheduled?"])
-        self.assertEqual([turn["citations"][0]["evidence_id"] for turn in detail["turns"]], ["external:test:1", "external:test:2"])
-        self.assertEqual([[message["role"] for message in turn["messages"]] for turn in detail["turns"]], [
-            ["user", "assistant"], ["user", "assistant"],
-        ])
+        self.assertEqual(
+            [turn["citations"][0]["evidence_id"] for turn in detail["turns"]], ["external:test:1", "external:test:2"]
+        )
+        self.assertEqual(
+            [[message["role"] for message in turn["messages"]] for turn in detail["turns"]],
+            [
+                ["user", "assistant"],
+                ["user", "assistant"],
+            ],
+        )
         self.assertEqual(self.assistant.calls, 2)
 
     def test_isolation_of_list_and_detail(self):

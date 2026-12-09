@@ -68,12 +68,23 @@ export async function PUT(
     });
 
     const text = await response.text();
-    return new NextResponse(text, {
+    const nextResponse = new NextResponse(text, {
       status: response.status,
       headers: {
         'content-type': response.headers.get('content-type') ?? 'application/json',
+        'cache-control': 'no-store',
       },
     });
+
+    if (response.ok) {
+      const result = JSON.parse(text) as { session_invalidated?: boolean };
+
+      if (result.session_invalidated) {
+        nextResponse.cookies.delete('studysync_session');
+      }
+    }
+
+    return nextResponse;
   } catch {
     return NextResponse.json(
       { detail: 'Unable to reach backend users service.' },

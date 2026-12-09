@@ -63,7 +63,7 @@ def forgotpassword(
 
 
 @router.post("/resetpassword")
-def resetpassword(payload: PasswordResetRequest, db: Session = Depends(get_db)) -> dict:
+def resetpassword(payload: PasswordResetRequest, response: Response, db: Session = Depends(get_db)) -> dict:
     enforce_password_recovery_limit(db, action="reset", subject=payload.token)
 
     service = PasswordRecoveryService(
@@ -79,6 +79,9 @@ def resetpassword(payload: PasswordResetRequest, db: Session = Depends(get_db)) 
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired reset link.",
         ) from exc
+
+    response.delete_cookie(key="studysync_session", path="/")
+    response.headers["Cache-Control"] = "no-store"
 
     return {"message": "Password reset successfully."}
 
@@ -96,7 +99,7 @@ def login(payload: AuthLoginRequest, db: Session = Depends(get_db)):
 
     return {
         "message": "Login successful.",
-        "access_token": create_session_token(existing_user.user_id),
+        "access_token": create_session_token(existing_user.user_id, password_hash=existing_user.password_hash),
         "user": {
             "user_id": existing_user.user_id,
             "public_id": existing_user.public_id,
@@ -134,7 +137,7 @@ def signup(payload: AuthRegisterRequest, db: Session = Depends(get_db)):
 
     return {
         "message": "Account created successfully.",
-        "access_token": create_session_token(new_user.user_id),
+        "access_token": create_session_token(new_user.user_id, password_hash=new_user.password_hash),
         "user": {
             "user_id": new_user.user_id,
             "public_id": new_user.public_id,
@@ -148,6 +151,8 @@ def signup(payload: AuthRegisterRequest, db: Session = Depends(get_db)):
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(response: Response) -> None:
+    response.delete_cookie(key="studysync_session", path="/")
+    response.headers["Cache-Control"] = "no-store"
     response.delete_cookie(key="access_token", path="/")
     response.delete_cookie(key="refresh_token", path="/")
 

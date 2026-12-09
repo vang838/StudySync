@@ -1,9 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from src.schemas.contracts import (
-    UpdateUserRequest
-)
+from src.schemas.contracts import UpdateUserRequest
 from src.db.models import CourseForumPost, User
 from src.core.forum_points import (
     POINTS_PER_FORUM_LIKE_RECEIVED,
@@ -17,7 +15,9 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.get("/{user_id}")
-def get_user_profile(user_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> dict:
+def get_user_profile(
+    user_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+) -> dict:
     if user_id != current_user.user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You may only access your own profile.")
     user = db.get(User, user_id)
@@ -75,17 +75,35 @@ def get_public_user_profile(public_id: str, db: Session = Depends(get_db)) -> di
         "discussion_activity": activity,
     }
 
+
 @router.put("/{user_id}")
-def update_user_profile(user_id: int,payload: UpdateUserRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),) -> dict:
+def update_user_profile(
+    user_id: int,
+    payload: UpdateUserRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
     if user_id != current_user.user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You may only update your own profile.")
     email = str(payload.email).strip().lower()
 
-    updating_user = db.get(User, user_id)
+    authenticated_password_hash = current_user.password_hash
+
+    updating_user = db.scalar(
+        select(User).where(User.user_id == user_id).with_for_update().execution_options(populate_existing=True)
+    )
+
     if not updating_user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found.",
+        )
+
+    if updating_user.password_hash != authenticated_password_hash:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
         )
 
     updating_user.user_first_name = payload.first_name
@@ -97,8 +115,16 @@ def update_user_profile(user_id: int,payload: UpdateUserRequest, db: Session = D
     db.commit()
     db.refresh(updating_user)
 
+    session_invalidated = payload.password is not None
+
+    if session_invalidated:
+        response.delete_cookie(key="studysync_session", path="/")
+
+    response.headers["Cache-Control"] = "no-store"
+
     return {
         "message": "Profile updated successfully.",
+        "session_invalidated": session_invalidated,
         "user": {
             "user_id": updating_user.user_id,
             "first_name": updating_user.user_first_name,

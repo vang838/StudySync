@@ -36,7 +36,7 @@ export async function POST(
     });
 
     const text = await response.text();
-    const nextResponse = new NextResponse(text, {
+    const nextResponse = new NextResponse(response.status === 204 ? null : text, {
       status: response.status,
       headers: {
         'content-type': response.headers.get('content-type') ?? 'application/json',
@@ -61,7 +61,10 @@ export async function POST(
           maxAge: 60 * 60 * 24 * 7,
         });
       }
-    } else if (action === 'logout') {
+    } else if (
+      action === 'logout' ||
+      (action === 'resetpassword' && response.ok)
+    ) {
       nextResponse.cookies.delete('studysync_session');
     }
     return nextResponse;
