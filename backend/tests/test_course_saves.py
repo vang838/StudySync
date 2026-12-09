@@ -788,5 +788,54 @@ class TestCourseSaveAPI(unittest.TestCase):
         self.assertTrue(saved_again.json()["saved"])
 
 
+    def test_course_creation_requires_authentication(self):
+        self._create_authorization_fixtures()
+
+        payload = {
+            "course_id": "CS202",
+            "title": "Data Structures",
+            "description": "Arrays and trees.",
+            "subject": "Computer Science",
+            "year": 2026,
+            "professor": "Dr. Reed",
+        }
+
+        response = self.client.post("/api/v1/courses", json=payload)
+        self.assertEqual(response.status_code, 401)
+
+        with self.session_factory() as db:
+            self.assertIsNone(db.get(Course, "CS202"))
+
+        self._authenticate(1)
+
+        response = self.client.post("/api/v1/courses", json=payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["course_id"], "CS202")
+
+        duplicate = self.client.post("/api/v1/courses", json=payload)
+        self.assertEqual(duplicate.status_code, 409)
+
+        self.client.cookies.clear()
+
+        response = self.client.get("/api/v1/courses/CS202")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["title"], "Data Structures")
+
+    def test_catalog_synchronization_is_not_exposed_over_http(self):
+        self._create_authorization_fixtures()
+
+        path = "/api/v1/courses/catalog/sync-uwm"
+
+        self.assertNotIn(path, app.openapi()["paths"])
+
+        response = self.client.post(path)
+        self.assertEqual(response.status_code, 404)
+
+        self._authenticate(1)
+
+        response = self.client.post(path)
+        self.assertEqual(response.status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

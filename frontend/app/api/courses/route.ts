@@ -13,6 +13,7 @@ export async function POST(request: NextRequest) {
       headers: {
         'content-type': 'application/json',
         accept: 'application/json',
+        cookie: request.headers.get('cookie') ?? '',
       },
       signal: controller.signal,
       body: JSON.stringify(payload),
@@ -25,6 +26,7 @@ export async function POST(request: NextRequest) {
       status: response.status,
       headers: {
         'content-type': response.headers.get('content-type') ?? 'application/json',
+        'cache-control': 'no-store',
       },
     });
   } catch {

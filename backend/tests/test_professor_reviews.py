@@ -1,10 +1,11 @@
 import unittest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from src.core.security import create_session_token
 from src.db.base import Base
 from src.db.models import Course, ProfessorReview, User
 from src.db.session import get_db
@@ -61,12 +62,23 @@ class TestProfessorReviewAPI(unittest.TestCase):
             )
             db.commit()
 
+    def _authenticate(self, user_id):
+        with self.session_factory() as db:
+            user = db.get(User, user_id)
+            self.assertIsNotNone(user)
+            token = create_session_token(user.user_id, password_hash=user.password_hash)
+
+        self.client.cookies.clear()
+        self.client.cookies.set("studysync_session", token)
+
     def tearDown(self):
         self.client.close()
         app.dependency_overrides.clear()
         self.engine.dispose()
 
     def test_create_list_by_professor_and_list_by_user(self):
+        self._authenticate(1)
+
         response = self.client.post(
             "/api/v1/professor-reviews",
             json={
@@ -83,6 +95,8 @@ class TestProfessorReviewAPI(unittest.TestCase):
         self.assertEqual(created_review["author_name"], "Ada Lovelace")
         self.assertEqual(created_review["user_id"], 1)
 
+        self.client.cookies.clear()
+
         professor_response = self.client.get(
             "/api/v1/professor-reviews",
             params={"professor": "Dr. Reed"},
@@ -97,6 +111,8 @@ class TestProfessorReviewAPI(unittest.TestCase):
         self.assertEqual(user_response.json()[0]["professor"], "Dr. Reed")
 
     def test_create_rejects_invalid_rating_and_course_professor_mismatch(self):
+        self._authenticate(1)
+
         invalid_rating = self.client.post(
             "/api/v1/professor-reviews",
             json={
@@ -122,6 +138,8 @@ class TestProfessorReviewAPI(unittest.TestCase):
         self.assertEqual(mismatch.status_code, 422)
 
     def test_user_can_review_professor_once_per_course(self):
+        self._authenticate(1)
+
         review_payload = {
             "professor": "Dr. Reed",
             "course_id": "CS101",
@@ -138,6 +156,8 @@ class TestProfessorReviewAPI(unittest.TestCase):
             "/api/v1/professor-reviews",
             json={**review_payload, "feedback": "A second review."},
         )
+        self._authenticate(2)
+
         different_user_response = self.client.post(
             "/api/v1/professor-reviews",
             json={**review_payload, "user_id": 2},
@@ -184,3 +204,58 @@ class TestProfessorReviewAPI(unittest.TestCase):
         user_response = self.client.get("/api/v1/professor-reviews/users/2")
         self.assertEqual(len(user_response.json()), 1)
         self.assertEqual(user_response.json()[0]["author_name"], "Grace Hopper")
+
+    def _review_payload(self):
+        return {
+            "professor": "Dr. Reed",
+            "course_id": "CS101",
+            "rating": 5,
+            "feedback": "Clear and helpful.",
+        }
+
+    def test_review_creation_requires_authentication(self):
+        response = self.client.post(
+            "/api/v1/professor-reviews",
+            json=self._review_payload(),
+        )
+        self.assertEqual(response.status_code, 401)
+
+        with self.session_factory() as db:
+            self.assertEqual(db.scalars(select(ProfessorReview)).all(), [])
+
+    def test_review_author_must_match_authenticated_account(self):
+        self._authenticate(1)
+
+        response = self.client.post(
+            "/api/v1/professor-reviews",
+            json={**self._review_payload(), "user_id": 2},
+        )
+        self.assertEqual(response.status_code, 403)
+
+        with self.session_factory() as db:
+            self.assertEqual(db.scalars(select(ProfessorReview)).all(), [])
+
+    def test_review_author_defaults_to_authenticated_account(self):
+        self._authenticate(2)
+
+        response = self.client.post(
+            "/api/v1/professor-reviews",
+            json=self._review_payload(),
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["user_id"], 2)
+        self.assertEqual(response.json()["author_name"], "Grace Hopper")
+
+        with self.session_factory() as db:
+            review = db.scalar(select(ProfessorReview))
+            self.assertIsNotNone(review)
+            self.assertEqual(review.user_id, 2)
+
+        self.client.cookies.clear()
+
+        response = self.client.get(
+            "/api/v1/professor-reviews",
+            params={"professor": "Dr. Reed"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 1)

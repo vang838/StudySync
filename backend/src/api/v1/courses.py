@@ -1,13 +1,10 @@
 from typing import List, Literal
 from urllib.parse import quote, unquote
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import and_, func, literal, select
 from sqlalchemy.orm import Session
 
-from src.application.uwm_catalog_sync_service import sync_uwm_catalog_courses
-from src.core.config import settings
 from src.db.models import (
     Course,
     CourseForumPost,
@@ -399,38 +396,6 @@ def list_course_years(db: Session = Depends(get_db)) -> List[int]:
         select(Course.year).distinct().order_by(Course.year.desc())
     ).all()
     return [year for year in years if year is not None]
-
-
-@router.post("/catalog/sync-uwm")
-def sync_uwm_catalog(
-    db: Session = Depends(get_db),
-    max_subjects: int | None = Query(
-        default=None,
-        ge=1,
-        description="Optional cap used for smoke-testing sync speed.",
-    ),
-) -> dict:
-    try:
-        result = sync_uwm_catalog_courses(
-            db,
-            base_url=settings.uwm_catalog_base_url.rstrip("/"),
-            timeout_seconds=settings.uwm_catalog_timeout_seconds,
-            max_subjects=max_subjects,
-        )
-    except httpx.HTTPError as error:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to fetch UWM catalog data: {error}",
-        ) from error
-
-    return {
-        "subjects_processed": result.subject_count,
-        "courses_found": result.course_count_found,
-        "courses_inserted": result.inserted_count,
-        "courses_with_professor_backfill": result.updated_professor_count,
-        "failed_subjects": result.failed_subject_count,
-        "overwrite_policy": "Existing course_id rows are not replaced; only missing professor values are backfilled.",
-    }
 
 
 @router.get("/{course_id}/forum/posts")
@@ -1159,7 +1124,11 @@ def list_courses():
 
 
 @router.post("")
-def create_course(payload: CourseCreateRequest, db: Session = Depends(get_db)) -> dict:
+def create_course(
+    payload: CourseCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
     normalized_course_id = payload.course_id.strip()
     if not normalized_course_id:
         raise HTTPException(

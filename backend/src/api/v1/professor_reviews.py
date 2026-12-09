@@ -3,6 +3,7 @@ from sqlalchemy import and_, exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from src.api.dependencies import get_current_user
 from src.db.models import Course, ProfessorReview, User
 from src.db.session import get_db
 from src.schemas.contracts import ProfessorReviewCreateRequest
@@ -89,8 +90,16 @@ def get_professor_reviews(
 def create_professor_review(
     payload: ProfessorReviewCreateRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> dict:
-    """Creates a professor review associated with its course and author."""
+    """Creates a professor review for the authenticated author."""
+    if payload.user_id is not None and payload.user_id != current_user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You may only submit professor reviews for your own account.",
+        )
+
+    user_id = current_user.user_id
     professor = payload.professor.strip()
     feedback = payload.feedback.strip()
     if not professor or not feedback:
@@ -111,35 +120,19 @@ def create_professor_review(
             detail="The selected course is not taught by this professor.",
         )
 
-    user_id = payload.user_id
-    if user_id is not None:
-        user = db.get(User, user_id)
-        if user is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"User '{user_id}' not found.",
-            )
-
     duplicate_conditions = [
         ProfessorReview.professor == professor,
         ProfessorReview.course_id == course.course_id,
+        ProfessorReview.user_id == user_id,
     ]
-    if user_id is None:
-        duplicate_conditions.append(ProfessorReview.user_id.is_(None))
-    else:
-        duplicate_conditions.append(ProfessorReview.user_id == user_id)
 
     existing_review = db.scalar(
         select(ProfessorReview.review_id).where(*duplicate_conditions)
     )
     if existing_review is not None:
-        if user_id is None:
-            message = "A matching professor review already exists."
-        else:
-            message = "You have already reviewed this professor for this course."
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=message,
+            detail="You have already reviewed this professor for this course.",
         )
 
     review = ProfessorReview(
@@ -158,13 +151,9 @@ def create_professor_review(
             select(ProfessorReview.review_id).where(*duplicate_conditions)
         )
         if duplicate_review is not None:
-            if user_id is None:
-                message = "A matching professor review already exists."
-            else:
-                message = "You have already reviewed this professor for this course."
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=message,
+                detail="You have already reviewed this professor for this course.",
             ) from error
         raise
     db.refresh(review)
