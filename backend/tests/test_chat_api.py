@@ -15,7 +15,7 @@ from src.core.security import create_session_token
 from src.db.base import Base
 from src.db.chat_conversation_models import ChatConversationRecord, ChatConversationTurnRecord
 from src.db.chat_evidence_models import ChatEvidenceAssessmentRecord
-from src.db.models import ChatThreadRecord, User
+from src.db.models import ChatThreadRecord, DocumentOwnerRecord, DocumentRecord, User
 from src.db.session import get_db
 from src.ports.conversation_history import ConversationTurn
 from src.ports.llm import LLMUnavailableError
@@ -431,6 +431,127 @@ class TestChatAPI(unittest.TestCase):
                 )
             ],
         )
+
+    def test_historical_document_evidence_requires_current_access(self):
+        response = self.create_chat("Explain processes.", course_id="CS537")
+        self.assertEqual(response.status_code, 201)
+
+        data = response.json()
+        chat_id = data["chat_id"]
+        conversation_id = data["conversation_id"]
+        original_answer = data["answer"]
+
+        document_id = "historical-document"
+        source_id = "internal:historical-chunk"
+
+        with self.session_factory() as db:
+            document = DocumentRecord(
+                document_id=document_id,
+                course_id="CS537",
+                title="Historical lecture notes",
+                is_published=True,
+            )
+            db.add(document)
+            db.flush()
+
+            db.add(
+                DocumentOwnerRecord(
+                    document_id=document_id,
+                    user_id=2,
+                )
+            )
+
+            assessment = db.scalar(
+                select(ChatEvidenceAssessmentRecord).where(ChatEvidenceAssessmentRecord.chat_id == chat_id)
+            )
+
+            assessment.citations = [
+                *assessment.citations,
+                {
+                    "source_type": "internal",
+                    "evidence_id": source_id,
+                    "claim_ids": [],
+                    "document_id": document_id,
+                    "version_id": "historical-version",
+                    "chunk_id": "historical-chunk",
+                    "section_title": "Process management",
+                },
+            ]
+
+            db.commit()
+
+        chat_path = f"/api/v1/chat/{chat_id}"
+        conversation_path = f"/api/v1/chat/conversations/{conversation_id}"
+        source_path = f"/api/v1/sources/{source_id}"
+
+        allowed = self.client.get(chat_path)
+        self.assertEqual(allowed.status_code, 200)
+        self.assertEqual(allowed.json()["answer"], original_answer)
+        self.assertEqual(self.client.get(source_path).status_code, 200)
+
+        with self.session_factory() as db:
+            document = db.get(DocumentRecord, document_id)
+            document.is_published = False
+            db.commit()
+
+        restricted = self.client.get(chat_path)
+        self.assertEqual(restricted.status_code, 200)
+
+        body = restricted.json()
+        self.assertNotEqual(body["answer"], original_answer)
+        self.assertEqual(body["citations"], [])
+        self.assertEqual(body["claims"], [])
+        self.assertEqual(body["evidence_status"], "insufficient")
+        self.assertTrue(
+            all(message["content"] != original_answer for message in body["messages"] if message["role"] == "assistant")
+        )
+
+        conversation = self.client.get(conversation_path)
+        self.assertEqual(conversation.status_code, 200)
+        self.assertEqual(conversation.json()["turns"][0]["answer"], body["answer"])
+
+        self.assertEqual(self.client.get(source_path).status_code, 404)
+        self.assertEqual(self.client.get(chat_path + "/stream").status_code, 404)
+
+        continuation = self.create_chat(
+            "Explain scheduling.",
+            course_id="CS537",
+            conversation_id=conversation_id,
+        )
+
+        self.assertEqual(continuation.status_code, 201)
+        self.assertEqual(self.fake_assistant_service.history_calls[-1], [])
+
+        # Private access is restored when the student becomes an owner.
+        with self.session_factory() as db:
+            db.add(
+                DocumentOwnerRecord(
+                    document_id=document_id,
+                    user_id=1,
+                )
+            )
+            db.commit()
+
+        restored = self.client.get(chat_path)
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(restored.json()["answer"], original_answer)
+        self.assertEqual(self.client.get(source_path).status_code, 200)
+
+        # Deleting the document must also invalidate historical evidence.
+        with self.session_factory() as db:
+            db.delete(db.get(DocumentRecord, document_id))
+            db.commit()
+
+        self.assertEqual(self.client.get(source_path).status_code, 404)
+        self.assertEqual(self.client.get(chat_path).json()["citations"], [])
+        self.assertEqual(self.client.get(chat_path + "/stream").status_code, 404)
+
+        # Authorization changes must not rewrite the stored answer.
+        with self.session_factory() as db:
+            self.assertEqual(
+                db.get(ChatThreadRecord, chat_id).answer,
+                original_answer,
+            )
 
 
 if __name__ == "__main__":

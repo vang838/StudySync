@@ -329,6 +329,59 @@ class TestNotificationsAPI(unittest.TestCase):
             self.assertTrue(notification.title.startswith("New post in CS101: "))
             self.assertIn("A new study question", notification.message)
 
+    def test_notification_access_is_recipient_scoped(self):
+        with self.session_factory() as db:
+            other_user = User(
+                user_first_name="Grace",
+                user_last_name="Hopper",
+                user_email="isolation@example.com",
+                password_hash="test-hash",
+            )
+            db.add(other_user)
+            db.flush()
+
+            notification = Notification(
+                user_id=other_user.user_id,
+                type="study_task",
+                title="Private study task",
+                message="Private reminder.",
+                link="/dashboard",
+            )
+
+            db.add(notification)
+            db.commit()
+            db.refresh(notification)
+
+            notification_id = notification.notification_id
+            other_user_id = other_user.user_id
+
+        response = self.client.get("/api/v1/notifications")
+        self.assertEqual(response.status_code, 200)
+
+        self.assertNotIn(
+            notification_id,
+            [item["notification_id"] for item in response.json()],
+        )
+
+        path = f"/api/v1/notifications/{notification_id}"
+
+        self.assertEqual(self.client.post(path + "/read").status_code, 404)
+        self.assertEqual(self.client.delete(path).status_code, 404)
+
+        with self.session_factory() as db:
+            notification = db.get(Notification, notification_id)
+            self.assertIsNotNone(notification)
+            self.assertFalse(notification.is_read)
+
+        app.dependency_overrides[get_current_user] = lambda: self._load_user(other_user_id)
+
+        response = self.client.get("/api/v1/notifications")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 1)
+
+        self.assertEqual(self.client.post(path + "/read").status_code, 200)
+        self.assertEqual(self.client.delete(path).status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

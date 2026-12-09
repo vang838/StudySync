@@ -1,6 +1,8 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from src.application.document_access_service import DocumentAccessService
+from src.db.chat_evidence_models import ChatEvidenceAssessmentRecord
 from src.db.chat_conversation_models import ChatConversationRecord, ChatConversationTurnRecord
 from src.db.models import ChatThreadRecord
 from src.ports.conversation_history import ConversationHistoryPort, ConversationTurn
@@ -14,7 +16,11 @@ class SQLAlchemyConversationHistoryAdapter(ConversationHistoryPort):
         if not 1 <= limit <= 8: raise ValueError("limit must be between 1 and 8")
 
         statement = (
-            select(ChatThreadRecord.question, ChatThreadRecord.answer)
+            select(
+                ChatThreadRecord.question,
+                ChatThreadRecord.answer,
+                ChatEvidenceAssessmentRecord.citations,
+            )
             .join(
                 ChatConversationTurnRecord,
                 ChatConversationTurnRecord.chat_id == ChatThreadRecord.chat_id,
@@ -22,6 +28,10 @@ class SQLAlchemyConversationHistoryAdapter(ConversationHistoryPort):
             .join(
                 ChatConversationRecord,
                 ChatConversationRecord.conversation_id == ChatConversationTurnRecord.conversation_id,
+            )
+            .outerjoin(
+                ChatEvidenceAssessmentRecord,
+                ChatEvidenceAssessmentRecord.chat_id == ChatThreadRecord.chat_id,
             )
             .where(
                 ChatConversationRecord.conversation_id == conversation_id,
@@ -32,7 +42,21 @@ class SQLAlchemyConversationHistoryAdapter(ConversationHistoryPort):
         )
 
         rows = self._db.execute(statement).all()
+
+        readable_document_ids = DocumentAccessService.readable_citation_document_ids(
+            self._db,
+            user_id,
+            [
+                citation
+                for _, _, citations in rows
+                for citation in (citations or [])
+            ],
+        )
+
         return [
             ConversationTurn(question=question, answer=answer)
-            for question, answer in reversed(rows)
+            for question, answer, citations in reversed(rows)
+            if DocumentAccessService.citations_are_readable(
+                citations or [], readable_document_ids
+            )
         ]

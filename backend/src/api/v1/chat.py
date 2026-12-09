@@ -14,6 +14,7 @@ from src.api.dependencies import (
     get_current_user,
 )
 from src.application.assistant_service import AssistantService
+from src.application.document_access_service import DocumentAccessService
 from src.db.chat_conversation_models import ChatConversationRecord, ChatConversationTurnRecord
 from src.db.chat_evidence_models import ChatEvidenceAssessmentRecord
 from src.db.models import ChatMessageRecord, ChatThreadRecord, User
@@ -25,6 +26,10 @@ from src.schemas.contracts import ChatCreateRequest, ChatCreateResponse, ChatMes
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
+_RESTRICTED_ANSWER = (
+    "This answer is unavailable because you no longer have access " "to one or more of its source documents."
+)
+
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -34,7 +39,9 @@ def _get_owned_chat(db: Session, user_id: int, chat_id: str) -> tuple[ChatThread
     statement = (
         select(ChatThreadRecord, ChatConversationTurnRecord.conversation_id)
         .join(ChatConversationTurnRecord, ChatConversationTurnRecord.chat_id == ChatThreadRecord.chat_id)
-        .join(ChatConversationRecord, ChatConversationRecord.conversation_id == ChatConversationTurnRecord.conversation_id)
+        .join(
+            ChatConversationRecord, ChatConversationRecord.conversation_id == ChatConversationTurnRecord.conversation_id
+        )
         .options(selectinload(ChatThreadRecord.messages))
         .where(ChatThreadRecord.chat_id == chat_id, ChatConversationRecord.user_id == user_id)
     )
@@ -48,6 +55,8 @@ def _thread_to_schema(
     thread: ChatThreadRecord,
     assessment: ChatEvidenceAssessmentRecord | None,
     conversation_id: str,
+    *,
+    readable_document_ids: set[str],
 ) -> ChatThread:
     if assessment is None:
         mode = "course" if thread.course_id else "general"
@@ -60,16 +69,27 @@ def _thread_to_schema(
         citations = assessment.citations
         claims = assessment.claims
 
+    restricted = not DocumentAccessService.citations_are_readable(citations, readable_document_ids)
+
+    if restricted:
+        evidence_status = "insufficient"
+        citations = []
+        claims = []
+
     return ChatThread(
         chat_id=thread.chat_id,
         conversation_id=conversation_id,
         course_id=thread.course_id,
         question=thread.question,
-        answer=thread.answer,
+        answer=_RESTRICTED_ANSWER if restricted else thread.answer,
         created_at=thread.created_at,
         updated_at=thread.updated_at,
         messages=[
-            ChatMessage(role=message.role, content=message.content, created_at=message.created_at)
+            ChatMessage(
+                role=message.role,
+                content=(_RESTRICTED_ANSWER if restricted and message.role != "user" else message.content),
+                created_at=message.created_at,
+            )
             for message in thread.messages
         ],
         mode=mode,
@@ -111,7 +131,8 @@ def create_chat(
             conversation_id=conversation.conversation_id,
             user_id=current_user.user_id,
         )
-        if conversation is not None else []
+        if conversation is not None
+        else []
     )
 
     try:
@@ -172,10 +193,12 @@ def create_chat(
 
         db.add(thread)
         db.flush()
-        db.add(ChatConversationTurnRecord(
-            conversation_id=conversation.conversation_id,
-            chat_id=chat_id,
-        ))
+        db.add(
+            ChatConversationTurnRecord(
+                conversation_id=conversation.conversation_id,
+                chat_id=chat_id,
+            )
+        )
         db.add(assessment)
         db.commit()
     except Exception:
@@ -185,8 +208,17 @@ def create_chat(
     db.refresh(thread)
     db.refresh(assessment)
 
+    readable_document_ids = DocumentAccessService.readable_citation_document_ids(
+        db, current_user.user_id, assessment.citations
+    )
+
     return ChatCreateResponse.model_validate(
-        _thread_to_schema(thread, assessment, conversation.conversation_id).model_dump()
+        _thread_to_schema(
+            thread,
+            assessment,
+            conversation.conversation_id,
+            readable_document_ids=readable_document_ids,
+        ).model_dump()
     )
 
 
@@ -251,10 +283,25 @@ def get_conversation(
         .order_by(ChatConversationTurnRecord.id)
     )
     rows = db.execute(statement).all()
+
+    readable_document_ids = DocumentAccessService.readable_citation_document_ids(
+        db,
+        current_user.user_id,
+        [citation for _, assessment in rows if assessment is not None for citation in assessment.citations],
+    )
+
     return ChatConversationResponse(
         conversation_id=conversation.conversation_id,
         course_id=conversation.course_id,
-        turns=[_thread_to_schema(thread, assessment, conversation.conversation_id) for thread, assessment in rows],
+        turns=[
+            _thread_to_schema(
+                thread,
+                assessment,
+                conversation.conversation_id,
+                readable_document_ids=readable_document_ids,
+            )
+            for thread, assessment in rows
+        ],
     )
 
 
@@ -265,12 +312,19 @@ def get_chat(
     current_user: User = Depends(get_current_user),
 ) -> ChatThread:
     thread, conversation_id = _get_owned_chat(db, current_user.user_id, chat_id)
-    assessment = db.scalar(
-        select(ChatEvidenceAssessmentRecord).where(
-            ChatEvidenceAssessmentRecord.chat_id == chat_id
-        )
+    assessment = db.scalar(select(ChatEvidenceAssessmentRecord).where(ChatEvidenceAssessmentRecord.chat_id == chat_id))
+    readable_document_ids = DocumentAccessService.readable_citation_document_ids(
+        db,
+        current_user.user_id,
+        assessment.citations if assessment is not None else [],
     )
-    return _thread_to_schema(thread, assessment, conversation_id)
+
+    return _thread_to_schema(
+        thread,
+        assessment,
+        conversation_id,
+        readable_document_ids=readable_document_ids,
+    )
 
 
 @router.get("/{chat_id}/stream")
@@ -281,10 +335,26 @@ async def stream_chat(
 ) -> StreamingResponse:
     thread, _ = _get_owned_chat(db, current_user.user_id, chat_id)
 
+    assessment = db.scalar(select(ChatEvidenceAssessmentRecord).where(ChatEvidenceAssessmentRecord.chat_id == chat_id))
+
+    citations = assessment.citations if assessment is not None else []
+
+    readable_document_ids = DocumentAccessService.readable_citation_document_ids(db, current_user.user_id, citations)
+
+    if not DocumentAccessService.citations_are_readable(citations, readable_document_ids):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Chat answer is unavailable.",
+        )
+
     async def event_stream() -> AsyncGenerator[str, None]:
         for token in thread.answer.split():
             yield f"event: token\ndata: {token}\n\n"
             await asyncio.sleep(0.02)
         yield f"event: done\ndata: {chat_id}\n\n"
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store"},
+    )

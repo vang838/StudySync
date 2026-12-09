@@ -71,7 +71,6 @@ def get_public_user_profile(public_id: str, db: Session = Depends(get_db)) -> di
         "first_name": user.user_first_name,
         "last_name": user.user_last_name,
         "full_name": f"{user.user_first_name} {user.user_last_name}".strip(),
-        "email": user.user_email,
         "discussion_activity": activity,
     }
 

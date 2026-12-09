@@ -176,6 +176,53 @@ class TestPublicForum(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"user_id": 1})
 
+    def test_public_profile_does_not_expose_private_account_data(self):
+        with self.session_factory() as db:
+            public_id = db.get(User, 1).public_id
+
+        public_path = f"/api/v1/users/public/{public_id}"
+
+        response = self.client.get(public_path)
+        self.assertEqual(response.status_code, 200)
+
+        profile = response.json()
+
+        self.assertEqual(profile["full_name"], "Ada Lovelace")
+        self.assertEqual(profile["public_id"], public_id)
+        self.assertEqual(len(profile["discussion_activity"]), 2)
+
+        self.assertEqual(
+            set(profile),
+            {
+                "public_id",
+                "first_name",
+                "last_name",
+                "full_name",
+                "discussion_activity",
+            },
+        )
+
+        self.assertEqual(self.client.get("/api/v1/users/1").status_code, 401)
+
+        self.client.cookies.set(
+            "studysync_session",
+            create_session_token(2, password_hash="test-hash"),
+        )
+
+        self.assertEqual(self.client.get("/api/v1/users/1").status_code, 403)
+
+        self.client.cookies.clear()
+        self.client.cookies.set(
+            "studysync_session",
+            create_session_token(1, password_hash="test-hash"),
+        )
+
+        own_profile = self.client.get("/api/v1/users/1")
+
+        self.assertEqual(own_profile.status_code, 200)
+        self.assertEqual(own_profile.json()["email"], "ada@example.com")
+        self.assertNotIn("password_hash", own_profile.json())
+
 
 if __name__ == "__main__":
     unittest.main()
