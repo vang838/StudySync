@@ -86,6 +86,7 @@ def get_optional_current_user(
     user_id = get_session_user_id(studysync_session)
     return db.get(User, user_id) if user_id is not None else None
 
+
 def get_embedding_port() -> Generator[EmbeddingPort, None, None]:
     """Create configured embedding provider."""
     if settings.embedding_provider == "ollama":
@@ -119,6 +120,7 @@ def get_embedding_port() -> Generator[EmbeddingPort, None, None]:
 
     raise RuntimeError(f"Unsupported embedding provider: {settings.embedding_provider}")
 
+
 def get_object_storage() -> ObjectStoragePort:
     provider = settings.object_storage_provider.strip().lower()
 
@@ -150,33 +152,68 @@ def get_object_storage() -> ObjectStoragePort:
 
     return R2ObjectStorageAdapter(client=client, bucket_name=settings.r2_bucket_name)
 
+
 def get_document_upload_inspector() -> DocumentUploadInspector:
     return DocumentUploadInspector(max_size_bytes=settings.document_max_upload_bytes)
 
 
-def get_document_ingestion_service(db: Session = Depends(get_db), storage: ObjectStoragePort = Depends(get_object_storage), inspector: DocumentUploadInspector = Depends(get_document_upload_inspector),) -> DocumentIngestionService:
+def get_document_ingestion_service(
+    db: Session = Depends(get_db),
+    storage: ObjectStoragePort = Depends(get_object_storage),
+    inspector: DocumentUploadInspector = Depends(get_document_upload_inspector),
+) -> DocumentIngestionService:
     return DocumentIngestionService(db=db, storage=storage, inspector=inspector)
+
 
 def get_document_parser_registry() -> DocumentParserRegistry:
     return DocumentParserRegistry()
 
-def get_document_extraction_service(db: Session = Depends(get_db), storage: ObjectStoragePort = Depends(get_object_storage), parser_registry: DocumentParserRegistry = Depends(get_document_parser_registry),) -> DocumentExtractionService:
+
+def get_document_extraction_service(
+    db: Session = Depends(get_db),
+    storage: ObjectStoragePort = Depends(get_object_storage),
+    parser_registry: DocumentParserRegistry = Depends(get_document_parser_registry),
+) -> DocumentExtractionService:
     return DocumentExtractionService(db=db, storage=storage, parser_registry=parser_registry)
+
 
 def get_document_normalizer() -> DocumentNormalizer:
     return DocumentNormalizer()
 
-def get_document_normalization_service(db: Session = Depends(get_db), extraction_service: DocumentExtractionService = Depends(get_document_extraction_service), normalizer: DocumentNormalizer = Depends(get_document_normalizer),) -> DocumentNormalizationService:
+
+def get_document_normalization_service(
+    db: Session = Depends(get_db),
+    extraction_service: DocumentExtractionService = Depends(get_document_extraction_service),
+    normalizer: DocumentNormalizer = Depends(get_document_normalizer),
+) -> DocumentNormalizationService:
     return DocumentNormalizationService(db=db, extraction_service=extraction_service, normalizer=normalizer)
 
-def get_document_chunker() -> DocumentChunker:
-    return DocumentChunker(max_words=settings.document_chunk_max_words, overlap_words=settings.document_chunk_overlap_words,)
 
-def get_document_chunking_service(db: Session = Depends(get_db), normalization_service: DocumentNormalizationService = Depends(get_document_normalization_service), chunker: DocumentChunker = Depends(get_document_chunker),) -> DocumentChunkingService:
+def get_document_chunker() -> DocumentChunker:
+    return DocumentChunker(
+        max_words=settings.document_chunk_max_words,
+        overlap_words=settings.document_chunk_overlap_words,
+    )
+
+
+def get_document_chunking_service(
+    db: Session = Depends(get_db),
+    normalization_service: DocumentNormalizationService = Depends(get_document_normalization_service),
+    chunker: DocumentChunker = Depends(get_document_chunker),
+) -> DocumentChunkingService:
     return DocumentChunkingService(db=db, normalization_service=normalization_service, chunker=chunker)
 
-def get_document_embedding_service(db: Session = Depends(get_db), embedding_port: EmbeddingPort = Depends(get_embedding_port),) -> DocumentEmbeddingService:
-    return DocumentEmbeddingService(db=db, embedding_port=embedding_port, batch_size=settings.embedding_batch_size,)
+
+def get_document_embedding_service(
+    db: Session = Depends(get_db),
+    embedding_port: EmbeddingPort = Depends(get_embedding_port),
+) -> DocumentEmbeddingService:
+    return DocumentEmbeddingService(
+        db=db,
+        embedding_port=embedding_port,
+        batch_size=settings.embedding_batch_size,
+    )
+
 
 def get_vector_store() -> VectorStorePort:
     if not settings.pinecone_api_key:
@@ -197,11 +234,32 @@ def get_vector_store() -> VectorStorePort:
         batch_size=settings.pinecone_batch_size,
     )
 
-def get_document_vector_indexing_service(db: Session = Depends(get_db), embedding_service: DocumentEmbeddingService = Depends(get_document_embedding_service), vector_store: VectorStorePort = Depends(get_vector_store)) -> DocumentVectorIndexingService:
-    return DocumentVectorIndexingService(db=db, embedding_service=embedding_service, vector_store=vector_store,)
 
-def get_document_retrieval_service(db: Session = Depends(get_db), embedding_port: EmbeddingPort = Depends(get_embedding_port), vector_store: VectorStorePort = Depends(get_vector_store),) -> DocumentRetrievalService:
-    return DocumentRetrievalService(db=db, embedding_port=embedding_port, vector_store=vector_store)
+def get_document_vector_indexing_service(
+    db: Session = Depends(get_db),
+    embedding_service: DocumentEmbeddingService = Depends(get_document_embedding_service),
+    vector_store: VectorStorePort = Depends(get_vector_store),
+) -> DocumentVectorIndexingService:
+    return DocumentVectorIndexingService(
+        db=db,
+        embedding_service=embedding_service,
+        vector_store=vector_store,
+    )
+
+
+def get_document_retrieval_service(
+    db: Session = Depends(get_db),
+    embedding_port: EmbeddingPort = Depends(get_embedding_port),
+    vector_store: VectorStorePort = Depends(get_vector_store),
+    current_user: User = Depends(get_current_user),
+) -> DocumentRetrievalService:
+    return DocumentRetrievalService(
+        db=db,
+        embedding_port=embedding_port,
+        vector_store=vector_store,
+        user_id=current_user.user_id,
+    )
+
 
 def get_external_retrieval_port() -> Generator[ExternalRetrievalPort, None, None]:
     if settings.external_retrieval_provider != "searxng":
@@ -213,6 +271,7 @@ def get_external_retrieval_port() -> Generator[ExternalRetrievalPort, None, None
 
     with httpx.Client(base_url=f"{base_url.rstrip('/')}/", timeout=settings.external_retrieval_timeout) as client:
         yield SearXNGExternalRetrievalAdapter(client=client)
+
 
 def get_llm_port() -> Generator[LLMPort, None, None]:
     if settings.ai_provider == "ollama":
@@ -238,17 +297,35 @@ def get_llm_port() -> Generator[LLMPort, None, None]:
 
     raise RuntimeError(f"Unsupported AI provider: {settings.ai_provider}")
 
+
 def get_evidence_service() -> EvidenceService:
     return EvidenceService()
+
 
 def get_evidence_ranking_service() -> EvidenceRankingService:
     return EvidenceRankingService()
 
-def get_evidence_retrieval_service(document_retrieval: DocumentRetrievalService = Depends(get_document_retrieval_service),external_retrieval: ExternalRetrievalPort = Depends(get_external_retrieval_port),evidence_service: EvidenceService = Depends(get_evidence_service),ranking_service: EvidenceRankingService = Depends(get_evidence_ranking_service)) -> EvidenceRetrievalService:
-    return EvidenceRetrievalService(document_retrieval=document_retrieval, external_retrieval=external_retrieval, evidence_service=evidence_service, ranking_service=ranking_service)
 
-def get_rag_service(retrieval_service: EvidenceRetrievalService = Depends(get_evidence_retrieval_service), llm: LLMPort = Depends(get_llm_port)) -> RAGService:
+def get_evidence_retrieval_service(
+    document_retrieval: DocumentRetrievalService = Depends(get_document_retrieval_service),
+    external_retrieval: ExternalRetrievalPort = Depends(get_external_retrieval_port),
+    evidence_service: EvidenceService = Depends(get_evidence_service),
+    ranking_service: EvidenceRankingService = Depends(get_evidence_ranking_service),
+) -> EvidenceRetrievalService:
+    return EvidenceRetrievalService(
+        document_retrieval=document_retrieval,
+        external_retrieval=external_retrieval,
+        evidence_service=evidence_service,
+        ranking_service=ranking_service,
+    )
+
+
+def get_rag_service(
+    retrieval_service: EvidenceRetrievalService = Depends(get_evidence_retrieval_service),
+    llm: LLMPort = Depends(get_llm_port),
+) -> RAGService:
     return RAGService(retrieval_service=retrieval_service, llm=llm)
+
 
 def get_assistant_service(
     llm: LLMPort = Depends(get_llm_port),
