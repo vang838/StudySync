@@ -11,6 +11,7 @@ def validate_password_strength(value: str) -> str:
         raise ValueError("Password must be at least 8 characters and include an uppercase letter and special character.")
     return value
 
+
 from src.schemas.retrieval import Citation, GeneratedClaim
 
 
@@ -61,7 +62,7 @@ class ForgotPasswordRequest(BaseModel):
 
 
 class PasswordResetRequest(BaseModel):
-    email: EmailStr
+    token: str = Field(min_length=1, max_length=2048)
     password: str = Field(min_length=8)
 
     _validate_password = field_validator("password")(validate_password_strength)

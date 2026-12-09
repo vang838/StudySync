@@ -1,22 +1,24 @@
 "use client";
 
 import Image from "next/image";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 export default function ForgotPassword() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting) return;
+
     setError("");
     setSuccess("");
+    setSubmitting(true);
 
     try {
-      const res = await fetch(`/api/auth/forgotpassword`, {
+      const res = await fetch("/api/auth/forgotpassword", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
@@ -29,10 +31,14 @@ export default function ForgotPassword() {
         return;
       }
 
-      setSuccess(data.message || "If an account exists for this email, a password reset link has been sent.");
-      router.push(`/auth/resetpassword?email=${encodeURIComponent(email)}`);
+      setSuccess(
+        data.message ??
+        "If an account exists for this email, a password reset link has been sent."
+      );
     } catch {
       setError("Network error. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -40,7 +46,6 @@ export default function ForgotPassword() {
     <main>
       <div className="auth-box">
         <div className="auth-container">
-
           <div className="auth-item">
             <Image
               src="/StudySync.png"
@@ -52,30 +57,38 @@ export default function ForgotPassword() {
 
             <div className="auth-text">
               <h2>Forgot Password?</h2>
-              <p>Enter your email address to recover your account</p>
+              <p>Enter your email address to recover your account.</p>
             </div>
           </div>
 
           <div className="auth-item">
             <form onSubmit={handleSubmit}>
               <div>
-                <label htmlFor="email"></label>
+                <label htmlFor="email" className="sr-only">
+                  Email Address
+                </label>
                 <input
                   type="email"
                   name="email"
                   id="email"
                   placeholder="Email Address"
+                  autoComplete="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(event) => setEmail(event.target.value)}
                   required
+                  disabled={submitting}
                 />
               </div>
 
-              {error && <p className="auth-error">{error}</p>}
-              {success && <p className="auth-success">{success}</p>}
+              {error && <p className="auth-error" role="alert">{error}</p>}
+              {success && (
+                <p className="auth-success" role="status">
+                  {success} Please check your inbox and spam folder.
+                </p>
+              )}
 
-              <button className="buttons" type="submit">
-                Continue
+              <button className="buttons" type="submit" disabled={submitting}>
+                {submitting ? "Sending..." : "Send Reset Link"}
               </button>
             </form>
           </div>
@@ -88,7 +101,6 @@ export default function ForgotPassword() {
               </a>
             </p>
           </div>
-
         </div>
       </div>
     </main>

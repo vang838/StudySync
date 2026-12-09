@@ -2,7 +2,8 @@
 
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { isStrongPassword } from "@/lib/passwordRules";
 
 export default function ResetPassword() {
     return (
@@ -15,18 +16,32 @@ export default function ResetPassword() {
 function ResetPasswordForm() {
     const router = useRouter();
     const searchParams = useSearchParams();
-    const email = searchParams.get("email") ?? "";
+    const [token] = useState(() => searchParams.get("token") ?? "");
     const [password, setPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
+    const [submitting, setSubmitting] = useState(false);
+
+    useEffect(() => {
+        if (token) {
+            window.history.replaceState(
+                window.history.state,
+                "",
+                "/auth/resetpassword"
+            );
+        }
+    }, [token]);
 
     async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (submitting) return;
+
+        setError("");
         setSuccess("");
 
-        if (!email) {
-            setError("Missing email. Please return to the forgot password page.");
+        if (!token) {
+            setError("Invalid reset link. Please request a new password reset email.");
             return;
         }
 
@@ -35,16 +50,20 @@ function ResetPasswordForm() {
             return;
         }
 
-        if (password.length < 8) {
-            setError("Password must be at least 8 characters.");
+        if (!isStrongPassword(password)) {
+            setError(
+                "Password must be at least 8 characters and include an uppercase letter and special character."
+            );
             return;
         }
 
+        setSubmitting(true);
+
         try {
-            const res = await fetch(`/api/auth/resetpassword`, {
+            const res = await fetch("/api/auth/resetpassword", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email, password }),
+                body: JSON.stringify({ token, password }),
             });
 
             const data = await res.json();
@@ -54,19 +73,19 @@ function ResetPasswordForm() {
                 return;
             }
 
-            setError("");
-            setSuccess(data.message || "Password reset successfully.");
-            router.push("/auth/signin");
+            setSuccess(data.message ?? "Password reset successfully.");
+            router.replace("/auth/signin");
         } catch {
             setError("Network error. Please try again.");
+        } finally {
+            setSubmitting(false);
         }
     }
 
-    return(
+    return (
         <main>
             <div className="auth-box">
                 <div className="auth-container">
-
                     <div className="auth-item">
                         <Image
                             src="/StudySync.png"
@@ -78,47 +97,66 @@ function ResetPasswordForm() {
 
                         <div className="auth-text">
                             <h2>Reset Password</h2>
-                            <p>Enter your new password</p>
+                            <p>Enter a new password for your StudySync account.</p>
                         </div>
                     </div>
 
                     <div className="auth-item">
                         <form onSubmit={handleSubmit}>
                             <div>
-                                <label htmlFor="password"></label>
+                                <label htmlFor="password" className="sr-only">
+                                    New Password
+                                </label>
                                 <input
                                     type="password"
                                     name="password"
                                     id="password"
                                     placeholder="New Password"
+                                    autoComplete="new-password"
                                     value={password}
-                                    onChange={(e) => setPassword(e.target.value)}
+                                    onChange={(event) => setPassword(event.target.value)}
                                     required
+                                    disabled={submitting || !token}
                                 />
                             </div>
 
                             <div>
-                                <label htmlFor="confirmPassword"></label>
+                                <label htmlFor="confirmPassword" className="sr-only">
+                                    Confirm Password
+                                </label>
                                 <input
                                     type="password"
                                     name="confirmPassword"
                                     id="confirmPassword"
                                     placeholder="Confirm Password"
+                                    autoComplete="new-password"
                                     value={confirmPassword}
-                                    onChange={(e) => setConfirmPassword(e.target.value)}
+                                    onChange={(event) => setConfirmPassword(event.target.value)}
                                     required
+                                    disabled={submitting || !token}
                                 />
                             </div>
 
-                            {error && (
-                                <p className="auth-error">{error}</p>
-                            )}
-                            {success && (
-                                <p className="auth-success">{success}</p>
+                            {!token && (
+                                <p className="auth-error" role="alert">
+                                    This reset link is missing its token.
+                                    Please request a new link.
+                                </p>
                             )}
 
-                            <button className="buttons" type="submit">
-                                Reset Password
+                            {error && <p className="auth-error" role="alert">{error}</p>}
+                            {success && (
+                                <p className="auth-success" role="status">
+                                    {success}
+                                </p>
+                            )}
+
+                            <button
+                                className="buttons"
+                                type="submit"
+                                disabled={submitting || !token}
+                            >
+                                {submitting ? "Resetting..." : "Reset Password"}
                             </button>
                         </form>
                     </div>
@@ -131,7 +169,6 @@ function ResetPasswordForm() {
                             </a>
                         </p>
                     </div>
-
                 </div>
             </div>
         </main>
