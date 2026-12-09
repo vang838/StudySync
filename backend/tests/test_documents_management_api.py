@@ -7,7 +7,14 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from src.db.base import Base
-from src.db.models import DocumentOwnerRecord, DocumentPublicationRecord, DocumentRecord, DocumentVersionRecord, IngestionJobRecord, User
+from src.db.models import (
+    DocumentOwnerRecord,
+    DocumentPublicationRecord,
+    DocumentRecord,
+    DocumentVersionRecord,
+    IngestionJobRecord,
+    User,
+)
 from src.db.session import get_db
 
 from src.api.dependencies import get_object_storage
@@ -21,12 +28,14 @@ from src.core.security import create_session_token
 class _FakeStorage:
     def __init__(self, failing_keys: set[str] | None = None):
         self.deleted_keys: list[str] = []
+        self.downloaded_keys: list[str] = []
         self._failing_keys = failing_keys or set()
 
     def upload(self, *, key, fileobj, content_type=None):
         raise NotImplementedError
 
     def download(self, *, key, fileobj):
+        self.downloaded_keys.append(key)
         fileobj.write(b"document-bytes")
 
     def delete(self, *, key):
@@ -68,6 +77,7 @@ class TestDocumentsManagementApi(TestCase):
         self.client.cookies.set("studysync_session", create_session_token(self.user.user_id))
 
     def tearDown(self):
+        self.client.close()
         app.dependency_overrides.clear()
         self.db.close()
         self.engine.dispose()
@@ -190,7 +200,7 @@ class TestDocumentsManagementApi(TestCase):
         response = self.client.get("/api/v1/documents/doc1/download")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b"document-bytes")
-        self.assertIn("attachment; filename=\"Week 1 Notes.pdf\"", response.headers["content-disposition"])
+        self.assertIn('attachment; filename="Week 1 Notes.pdf"', response.headers["content-disposition"])
 
     def test_preview_document(self):
         self._insert_document(
@@ -204,7 +214,210 @@ class TestDocumentsManagementApi(TestCase):
         response = self.client.get("/api/v1/documents/doc1/download", params={"preview": True})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b"document-bytes")
-        self.assertIn("inline; filename=\"Week 1 Notes.pdf\"", response.headers["content-disposition"])
+        self.assertIn('inline; filename="Week 1 Notes.pdf"', response.headers["content-disposition"])
+
+    def _create_other_user(self, email="grace@example.com"):
+        user = User(
+            user_first_name="Grace",
+            user_last_name="Hopper",
+            user_email=email,
+            password_hash="hashed-password",
+        )
+        self.db.add(user)
+        self.db.commit()
+        return user
+
+    def _authenticate_as(self, user):
+        self.client.cookies.set("studysync_session", create_session_token(user.user_id))
+
+    def _insert_access_test_document(self, is_published=False):
+        self._insert_document(
+            document_id="doc1",
+            course_id="CS101",
+            title="Lecture Notes",
+            version_id="ver1",
+            object_key="documents/doc1/original.pdf",
+            is_published=is_published,
+        )
+
+    def test_download_requires_authentication(self):
+        self._insert_access_test_document()
+        self.client.cookies.clear()
+
+        response = self.client.get("/api/v1/documents/doc1/download")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.storage.downloaded_keys, [])
+
+    def test_private_document_denies_non_owner(self):
+        self._insert_access_test_document()
+        self._authenticate_as(self._create_other_user())
+
+        for preview in (False, True):
+            with self.subTest(preview=preview):
+                response = self.client.get(
+                    "/api/v1/documents/doc1/download",
+                    params={"preview": preview},
+                )
+
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.json()["detail"], "Document was not found.")
+
+        self.assertEqual(self.storage.downloaded_keys, [])
+
+        missing = self.client.get("/api/v1/documents/missing/download")
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(missing.json()["detail"], "Document was not found.")
+
+    def test_published_document_allows_non_owner(self):
+        self._insert_access_test_document(is_published=True)
+        self._authenticate_as(self._create_other_user())
+
+        response = self.client.get("/api/v1/documents/doc1/download")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"document-bytes")
+
+        self.client.cookies.clear()
+
+        response = self.client.get("/api/v1/documents/doc1/download")
+        self.assertEqual(response.status_code, 401)
+
+    def test_publication_record_allows_non_owner(self):
+        self._insert_access_test_document()
+
+        self.db.add(
+            DocumentPublicationRecord(
+                document_id="doc1",
+                user_id=self.user.user_id,
+            )
+        )
+        self.db.commit()
+
+        self._authenticate_as(self._create_other_user())
+
+        response = self.client.get("/api/v1/documents/doc1/download")
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_unpublishing_revokes_non_owner_access(self):
+        self._insert_access_test_document()
+        other = self._create_other_user()
+
+        published = self.client.patch(
+            "/api/v1/documents/doc1/publish",
+            json={"is_published": True},
+        )
+        self.assertEqual(published.status_code, 200)
+
+        self._authenticate_as(other)
+
+        self.assertEqual(
+            self.client.get("/api/v1/documents/doc1/download").status_code,
+            200,
+        )
+
+        self._authenticate_as(self.user)
+
+        unpublished = self.client.patch(
+            "/api/v1/documents/doc1/publish",
+            json={"is_published": False},
+        )
+
+        self.assertEqual(unpublished.status_code, 200)
+        self.assertFalse(unpublished.json()["is_published"])
+
+        self._authenticate_as(other)
+        self.storage.downloaded_keys.clear()
+
+        self.assertEqual(
+            self.client.get("/api/v1/documents/doc1/download").status_code,
+            404,
+        )
+        self.assertEqual(self.storage.downloaded_keys, [])
+
+    def test_removing_last_publisher_revokes_public_access(self):
+        self._insert_access_test_document()
+        other = self._create_other_user()
+
+        self.db.add(
+            DocumentOwnerRecord(
+                document_id="doc1",
+                user_id=other.user_id,
+            )
+        )
+        self.db.commit()
+
+        response = self.client.patch(
+            "/api/v1/documents/doc1/publish",
+            json={"is_published": True},
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        response = self.client.delete("/api/v1/documents/doc1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self.db.get(DocumentRecord, "doc1").is_published)
+        self.assertEqual(self.storage.deleted_keys, [])
+
+        self.assertEqual(
+            self.client.get("/api/v1/documents/doc1/download").status_code,
+            404,
+        )
+
+        self._authenticate_as(other)
+
+        self.assertEqual(
+            self.client.get("/api/v1/documents/doc1/download").status_code,
+            200,
+        )
+
+    def test_other_publisher_retains_publication(self):
+        self._insert_access_test_document()
+        other = self._create_other_user()
+        visitor = self._create_other_user("visitor@example.com")
+
+        self.db.add(
+            DocumentOwnerRecord(
+                document_id="doc1",
+                user_id=other.user_id,
+            )
+        )
+        self.db.commit()
+
+        self.assertEqual(
+            self.client.patch(
+                "/api/v1/documents/doc1/publish",
+                json={"is_published": True},
+            ).status_code,
+            200,
+        )
+
+        self._authenticate_as(other)
+
+        self.assertEqual(
+            self.client.patch(
+                "/api/v1/documents/doc1/publish",
+                json={"is_published": True},
+            ).status_code,
+            200,
+        )
+
+        self._authenticate_as(self.user)
+
+        self.assertEqual(
+            self.client.delete("/api/v1/documents/doc1").status_code,
+            200,
+        )
+        self.assertTrue(self.db.get(DocumentRecord, "doc1").is_published)
+
+        self._authenticate_as(visitor)
+
+        self.assertEqual(
+            self.client.get("/api/v1/documents/doc1/download").status_code,
+            200,
+        )
 
     def test_publish_document(self):
         self._insert_document(
@@ -288,13 +501,15 @@ class TestDocumentsManagementApi(TestCase):
             object_key="documents/doc1/versions/ver1/original.pdf",
         )
 
-        self.db.add(IngestionJobRecord(
-            job_id="job1",
-            version_id="ver1",
-            status="queued",
-            current_stage="uploaded",
-            pipeline_version="1",
-        ))
+        self.db.add(
+            IngestionJobRecord(
+                job_id="job1",
+                version_id="ver1",
+                status="queued",
+                current_stage="uploaded",
+                pipeline_version="1",
+            )
+        )
         self.db.commit()
 
         response = self.client.get("/api/v1/documents/doc1/ingestion")

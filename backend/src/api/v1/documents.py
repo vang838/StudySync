@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.api.dependencies import get_current_user, get_document_ingestion_service, get_object_storage, get_optional_current_user
+from src.application.document_access_service import DocumentAccessService
 from src.application.document_ingestion_service import DocumentIngestionService, DuplicateDocumentError
 from src.application.docs_upload import (
     DocumentTooLargeError,
@@ -52,12 +53,7 @@ def list_documents(
     if course_id is not None:
         statement = statement.where(DocumentRecord.course_id == course_id)
     if published_only:
-        statement = statement.where(
-            (DocumentRecord.is_published.is_(True))
-            | select(DocumentPublicationRecord.id)
-            .where(DocumentPublicationRecord.document_id == DocumentRecord.document_id)
-            .exists()
-        )
+        statement = statement.where(DocumentAccessService.published_condition())
     elif current_user is not None:
         statement = statement.join(
             DocumentOwnerRecord,
@@ -205,7 +201,11 @@ def delete_document(
     storage: ObjectStoragePort = Depends(get_object_storage),
     current_user: User = Depends(get_current_user),
 ) -> DocumentDeleteResponse:
-    document = db.get(DocumentRecord, document_id)
+    document = db.scalar(
+        select(DocumentRecord)
+        .where(DocumentRecord.document_id == document_id)
+        .with_for_update()
+    )
     if document is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -215,16 +215,22 @@ def delete_document(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You may only remove your own document.")
 
     has_other_owners = any(owner.user_id != current_user.user_id for owner in document.owners)
-    owner = next(owner for owner in document.owners if owner.user_id == current_user.user_id)
-    db.delete(owner)
-    publication = next(
-        (publication for publication in document.publications if publication.user_id == current_user.user_id),
-        None,
-    )
-    if publication is not None:
-        db.delete(publication)
     object_keys = [version.object_key for version in document.versions] if not has_other_owners else []
-    if not has_other_owners:
+
+    if has_other_owners:
+        owner = next(owner for owner in document.owners if owner.user_id == current_user.user_id)
+        document.owners.remove(owner)
+
+        publication = next(
+            (publication for publication in document.publications if publication.user_id == current_user.user_id),
+            None,
+        )
+
+        if publication is not None:
+            document.publications.remove(publication)
+
+        document.is_published = bool(document.publications)
+    else:
         db.delete(document)
     try:
         db.commit()
@@ -257,9 +263,15 @@ def download_document(
     document_id: str,
     preview: bool = Query(default=False),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
     storage: ObjectStoragePort = Depends(get_object_storage),
 ) -> Response:
-    document = db.get(DocumentRecord, document_id)
+    document = db.scalar(
+        select(DocumentRecord).where(
+            DocumentRecord.document_id == document_id,
+            DocumentAccessService.readable_condition(current_user.user_id),
+        )
+    )
     if document is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -308,7 +320,11 @@ def set_document_publish_state(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> DocumentPublishResponse:
-    document = db.get(DocumentRecord, document_id)
+    document = db.scalar(
+        select(DocumentRecord)
+        .where(DocumentRecord.document_id == document_id)
+        .with_for_update()
+    )
     if document is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -324,17 +340,15 @@ def set_document_publish_state(
         )
     )
     if payload.is_published and publication is None:
-        db.add(DocumentPublicationRecord(document_id=document_id, user_id=current_user.user_id))
-        document.is_published = True
-    elif not payload.is_published and publication is not None:
-        db.delete(publication)
-        db.flush()
-        remaining_publications = db.scalar(
-            select(DocumentPublicationRecord.id)
-            .where(DocumentPublicationRecord.document_id == document_id)
-            .limit(1)
+        document.publications.append(
+            DocumentPublicationRecord(user_id=current_user.user_id)
         )
-        document.is_published = remaining_publications is not None
+        document.is_published = True
+    elif not payload.is_published:
+        if publication is not None:
+            document.publications.remove(publication)
+
+        document.is_published = bool(document.publications)
     db.commit()
 
     if payload.is_published and publication is None:
