@@ -11,6 +11,8 @@ import DocumentIngestionStatus, {
   useDocumentIngestionStatuses,
 } from "./DocumentIngestionStatus";
 
+import { parseIngestionStatus } from "./document-ingestion";
+
 import {
   type LibraryDocument,
   filterDocuments,
@@ -154,6 +156,52 @@ export default function DocumentLibraryPage() {
     setError("");
     setNotice("");
     setRefreshKey((current) => current + 1);
+  }
+
+  async function retryIngestion(document: LibraryDocument) {
+    if (busyId !== null || loading) return;
+
+    const ingestion = statuses.get(document.document_id);
+
+    if (ingestion?.status !== "failed") return;
+
+    setBusyId(document.document_id);
+    setError("");
+    setNotice("");
+
+    try {
+      const data = await requestJson<unknown>(
+        `/api/documents/${encodeURIComponent(document.document_id)}/ingestion/retry`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ job_id: ingestion.job_id }),
+        },
+      );
+
+      const result = parseIngestionStatus(data, document.document_id);
+
+      if (
+        !result ||
+        result.job_id !== ingestion.job_id ||
+        result.status !== "queued"
+      ) {
+        throw new Error("Invalid ingestion retry response.");
+      }
+
+      setNotice(`"${document.title}" has been queued for processing again.`);
+    } catch (retryError) {
+      setError(
+        retryError instanceof Error
+          ? retryError.message
+          : "Unable to retry document processing.",
+      );
+    } finally {
+      // Refresh even after an uncertain response or a conflicting request.
+      setLoading(true);
+      setRefreshKey((current) => current + 1);
+      setBusyId(null);
+    }
   }
 
   async function changePublication(document: LibraryDocument) {
@@ -430,6 +478,7 @@ export default function DocumentLibraryPage() {
                 <CardContent className="divide-y divide-foreground/10">
                   {filteredDocuments.map((document) => {
                     const documentUrl = `/api/documents/${encodeURIComponent(document.document_id)}`;
+                    const ingestion = statuses.get(document.document_id);
 
                     return (
                       <article
@@ -476,11 +525,23 @@ export default function DocumentLibraryPage() {
                           </div>
 
                           <DocumentIngestionStatus
-                            ingestion={statuses.get(document.document_id)}
+                            ingestion={ingestion}
                             paused={paused}
                           />
 
                           <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {ingestion?.status === "failed" && (
+                              <button
+                                type="button"
+                                disabled={busyId !== null || loading}
+                                onClick={() => void retryIngestion(document)}
+                                aria-label={`Retry processing ${document.title}`}
+                                className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                              >
+                                Retry processing
+                              </button>
+                            )}
+
                             <a
                               href={documentUrl}
                               download
