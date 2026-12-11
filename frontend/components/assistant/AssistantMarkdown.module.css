@@ -1,0 +1,87 @@
+.root {
+  --syntax-keyword: #9d174d;
+  --syntax-string: #166534;
+  --syntax-number: #1d4ed8;
+  --syntax-title: #6d28d9;
+  --syntax-comment: #475569;
+  --syntax-type: #92400e;
+  --syntax-variable: #0e7490;
+}
+
+:global(.dark) .root {
+  --syntax-keyword: #fda4af;
+  --syntax-string: #86efac;
+  --syntax-number: #93c5fd;
+  --syntax-title: #c4b5fd;
+  --syntax-comment: #94a3b8;
+  --syntax-type: #fcd34d;
+  --syntax-variable: #67e8f9;
+}
+
+.root pre {
+  overflow-wrap: normal;
+}
+
+.root pre code {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  font-family: var(--font-geist-mono), monospace;
+}
+
+.root :global(.hljs-keyword),
+.root :global(.hljs-selector-tag),
+.root :global(.hljs-literal),
+.root :global(.hljs-meta) {
+  color: var(--syntax-keyword);
+}
+
+.root :global(.hljs-string),
+.root :global(.hljs-regexp),
+.root :global(.hljs-addition) {
+  color: var(--syntax-string);
+}
+
+.root :global(.hljs-number),
+.root :global(.hljs-symbol) {
+  color: var(--syntax-number);
+}
+
+.root :global(.hljs-title),
+.root :global(.hljs-section),
+.root :global(.hljs-selector-id),
+.root :global(.hljs-selector-class) {
+  color: var(--syntax-title);
+}
+
+.root :global(.hljs-comment),
+.root :global(.hljs-quote) {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+
+.root :global(.hljs-type),
+.root :global(.hljs-built_in),
+.root :global(.hljs-attr),
+.root :global(.hljs-attribute) {
+  color: var(--syntax-type);
+}
+
+.root :global(.hljs-variable),
+.root :global(.hljs-property),
+.root :global(.hljs-name),
+.root :global(.hljs-params) {
+  color: var(--syntax-variable);
+}
+
+.root :global(.hljs-deletion) {
+  color: var(--syntax-keyword);
+}
+
+.root :global(.hljs-emphasis) {
+  font-style: italic;
+}
+
+.root :global(.hljs-strong) {
+  font-weight: 600;
+}
