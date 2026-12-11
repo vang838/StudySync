@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 
 import AssistantCodeBlock from "./AssistantCodeBlock";
@@ -6,6 +7,7 @@ import styles from "./AssistantMarkdown.module.css";
 
 type AssistantMarkdownProps = {
   content: string;
+  citationMarkers?: ReactNode;
 };
 
 function normalizeMathDelimiters(content: string): string {
@@ -33,7 +35,10 @@ function normalizeMathDelimiters(content: string): string {
   );
 }
 
-export default function AssistantMarkdown({ content }: AssistantMarkdownProps) {
+export default function AssistantMarkdown({
+  content,
+  citationMarkers,
+}: AssistantMarkdownProps) {
   return (
     <div
       className={[
@@ -81,6 +86,10 @@ export default function AssistantMarkdown({ content }: AssistantMarkdownProps) {
       >
         {normalizeMathDelimiters(content)}
       </ReactMarkdown>
+
+      {citationMarkers && (
+        <span className={styles.citationMarkers}>{citationMarkers}</span>
+      )}
     </div>
   );
 }
