@@ -6,6 +6,10 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { FileTextIcon, Upload01Icon } from "@hugeicons/core-free-icons";
 import { Card, CardContent } from "@/components/ui/card";
 
+import DocumentIngestionStatus, {
+  useDocumentIngestionStatuses,
+} from "./DocumentIngestionStatus";
+
 import {
   type LibraryDocument,
   filterDocuments,
@@ -73,6 +77,11 @@ export default function DocumentLibraryPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const { statuses, paused } = useDocumentIngestionStatuses(
+    loading || userId === null ? [] : documents,
+    refreshKey,
+  );
+
   useEffect(() => {
     const controller = new AbortController();
 
@@ -130,6 +139,14 @@ export default function DocumentLibraryPage() {
   const publishedCount = documents.filter(
     (document) => document.is_published_by_current_user,
   ).length;
+
+  const readyCount = documents.filter(
+    (document) => statuses.get(document.document_id)?.status === "ready",
+  ).length;
+
+  const allStatusesKnown = documents.every(
+    (document) => statuses.get(document.document_id) != null,
+  );
 
   function refreshDocuments() {
     setLoading(true);
@@ -305,12 +322,16 @@ export default function DocumentLibraryPage() {
 
         <section
           aria-label="Document statistics"
-          className="grid gap-3 sm:grid-cols-3"
+          className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
         >
           {[
             { title: "Total documents", value: documents.length },
             { title: "Published by you", value: publishedCount },
             { title: "Courses with documents", value: courseIds.length },
+            {
+              title: "Ready for AI retrieval",
+              value: allStatusesKnown ? readyCount : "—",
+            },
           ].map((stat) => (
             <Card key={stat.title} className="gap-0">
               <CardContent>
@@ -452,6 +473,11 @@ export default function DocumentLibraryPage() {
                               ).toLocaleDateString()}
                             </time>
                           </div>
+
+                          <DocumentIngestionStatus
+                            ingestion={statuses.get(document.document_id)}
+                            paused={paused}
+                          />
 
                           <div className="flex flex-wrap items-center gap-2 pt-1">
                             <a
