@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from src.application.rag_service import RAGService
+from src.application.response_formatting import RESPONSE_FORMATTING_INSTRUCTIONS
 
 from src.ports.llm import LLMPort
 from src.ports.course_repository import CourseMetadata, CourseRepositoryPort
@@ -15,6 +16,7 @@ from src.application.evidence_retrieval_service import SourcePolicy
 from src.schemas.retrieval import Citation, GeneratedClaim
 
 CourseIntent = Literal["general", "course", "description", "instructor", "title", "subject", "year"]
+
 
 @dataclass(frozen=True)
 class AssistantResult:
@@ -71,18 +73,20 @@ class AssistantService:
 
     @classmethod
     def _build_conversation_prompt(cls, question: str, history: list[ConversationTurn] | None) -> str:
-        if not history: return question
+        if not history:
+            return question
 
         turns = []
         remaining = cls._MAX_HISTORY_CHARS
 
-        for turn in reversed(history[-cls._MAX_HISTORY_TURNS:]):
+        for turn in reversed(history[-cls._MAX_HISTORY_TURNS :]):
             entry = {
-                "user": turn.question[:cls._MAX_HISTORY_MESSAGE_CHARS],
-                "assistant": turn.answer[:cls._MAX_HISTORY_MESSAGE_CHARS],
+                "user": turn.question[: cls._MAX_HISTORY_MESSAGE_CHARS],
+                "assistant": turn.answer[: cls._MAX_HISTORY_MESSAGE_CHARS],
             }
             encoded = json.dumps(entry, ensure_ascii=False)
-            if len(encoded) > remaining: break
+            if len(encoded) > remaining:
+                break
 
             turns.append(entry)
             remaining -= len(encoded)
@@ -101,18 +105,19 @@ class AssistantService:
     # helper method
     @classmethod
     def _build_retrieval_query(cls, question: str, course: CourseMetadata | None, source_policy: SourcePolicy) -> str:
-        if course is None or source_policy != "internal_only": return question
-        if not cls._CONTEXT_REFERENCE_PATTERN.search(question): return question
-        if course.title.casefold() in question.casefold(): return question
+        if course is None or source_policy != "internal_only":
+            return question
+        if not cls._CONTEXT_REFERENCE_PATTERN.search(question):
+            return question
+        if course.title.casefold() in question.casefold():
+            return question
 
         return f"{course.title}: {question}"
-
 
     def __init__(self, llm: LLMPort, rag_service: RAGService, course_repository: CourseRepositoryPort) -> None:
         self._llm = llm
         self._rag_service = rag_service
         self._course_repository = course_repository
-
 
     def generate(
         self,
@@ -123,7 +128,8 @@ class AssistantService:
         history: list[ConversationTurn] | None = None,
     ) -> AssistantResult:
         question = question.strip()
-        if not question: raise ValueError("question must not be empty")
+        if not question:
+            raise ValueError("question must not be empty")
 
         guided_question = question
         if hint_level is not None:
@@ -134,14 +140,16 @@ class AssistantService:
                 4: "Provide deeper guidance with a detailed explanation and examples.",
             }
 
-            if hint_level not in hint_prompts: raise ValueError("Invalid hint level")
+            if hint_level not in hint_prompts:
+                raise ValueError("Invalid hint level")
             guided_question = f"{hint_prompts[hint_level]}\n\nStudent question: {question}"
 
         contextual_question = self._build_conversation_prompt(guided_question, history)
+        general_prompt = f"{RESPONSE_FORMATTING_INSTRUCTIONS}\n\n{contextual_question}"
 
         if not course_id or not course_id.strip():
             return AssistantResult(
-                answer=self._llm.generate(contextual_question),
+                answer=self._llm.generate(general_prompt),
                 mode="general",
                 citations=[],
             )
@@ -170,7 +178,6 @@ class AssistantService:
             )
             return AssistantResult(answer=answer, mode="course", citations=[])
 
-
         if intent == "course":
             retrieval_query = self._build_retrieval_query(question, course_context, source_policy)
             result = self._rag_service.generate(
@@ -189,7 +196,7 @@ class AssistantService:
             )
 
         return AssistantResult(
-            answer=self._llm.generate(contextual_question),
+            answer=self._llm.generate(general_prompt),
             mode="general",
             citations=[],
         )
@@ -197,17 +204,22 @@ class AssistantService:
     def _classify(self, question: str, course: CourseMetadata | None) -> CourseIntent:
         labels = (
             "GENERAL, COURSE, DESCRIPTION, INSTRUCTOR, TITLE, SUBJECT, YEAR"
-            if course is not None else "GENERAL, COURSE"
+            if course is not None
+            else "GENERAL, COURSE"
         )
 
         course_details = (
-            f"Course ID: {course.course_id}\n"
-            f"Title: {course.title}\n"
-            f"Description: {course.description or 'Not listed'}\n"
-            f"Subject: {course.subject}\n"
-            f"Instructor: {course.professor or 'Not listed'}\n"
-            f"Catalog year: {course.year}\n"
-        ) if course is not None else "No matching course catalog record is available.\n"
+            (
+                f"Course ID: {course.course_id}\n"
+                f"Title: {course.title}\n"
+                f"Description: {course.description or 'Not listed'}\n"
+                f"Subject: {course.subject}\n"
+                f"Instructor: {course.professor or 'Not listed'}\n"
+                f"Catalog year: {course.year}\n"
+            )
+            if course is not None
+            else "No matching course catalog record is available.\n"
+        )
 
         prompt = (
             "Classify the student's question using the selected course context.\n"
@@ -233,10 +245,11 @@ class AssistantService:
             "YEAR": "year",
         }
 
-        if label == "GENERAL": return "general"
-        if course is not None and label in metadata_labels: return metadata_labels[label]
+        if label == "GENERAL":
+            return "general"
+        if course is not None and label in metadata_labels:
+            return metadata_labels[label]
         return "course"
-
 
     @staticmethod
     def _metadata_answer(course: CourseMetadata, intent: CourseIntent) -> str:
