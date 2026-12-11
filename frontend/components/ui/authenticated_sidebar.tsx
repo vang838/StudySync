@@ -69,7 +69,15 @@ export default function Sidebars({ children }: { children: React.ReactNode }) {
                     </SidebarNavLink>
                   </SidebarMenuItem>
                   <SidebarMenuItem>
-                    <SidebarMenuButton>Library</SidebarMenuButton>
+                    <SidebarNavLink
+                      href="/dashboard/documents"
+                      isActive={
+                        pathname === "/dashboard/documents" ||
+                        pathname.startsWith("/dashboard/documents/")
+                      }
+                    >
+                      My Documents
+                    </SidebarNavLink>
                   </SidebarMenuItem>
                   <SidebarMenuItem>
                     <SidebarNavLink
