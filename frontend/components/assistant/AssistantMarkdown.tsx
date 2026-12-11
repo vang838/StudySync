@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 
+import AssistantCodeBlock from "./AssistantCodeBlock";
 import { assistantMarkdownOptions } from "./assistant-markdown-options.mjs";
 import styles from "./AssistantMarkdown.module.css";
 
@@ -51,8 +52,7 @@ export default function AssistantMarkdown({ content }: AssistantMarkdownProps) {
         "[&_hr]:my-3 [&_hr]:border-border",
         "[&_code]:rounded [&_code]:bg-background/70",
         "[&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs",
-        "[&_pre]:overflow-x-auto [&_pre]:rounded-md",
-        "[&_pre]:border [&_pre]:border-border",
+        "[&_pre]:overflow-x-auto",
         "[&_pre]:bg-background [&_pre]:p-3",
         "[&_pre_code]:bg-transparent [&_pre_code]:p-0",
         "[&_table]:w-full [&_table]:border-collapse",
@@ -71,6 +71,7 @@ export default function AssistantMarkdown({ content }: AssistantMarkdownProps) {
       <ReactMarkdown
         {...assistantMarkdownOptions}
         components={{
+          pre: AssistantCodeBlock,
           table: ({ children }) => (
             <div className="max-w-full overflow-x-auto">
               <table>{children}</table>
