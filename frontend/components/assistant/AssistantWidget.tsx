@@ -17,6 +17,12 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
 import AssistantMarkdown from "@/components/assistant/AssistantMarkdown";
+import DocumentContextSelector from "@/components/assistant/DocumentContextSelector";
+import {
+  documentScopePayload,
+  parseDocumentScope,
+  sameDocumentScope,
+} from "./document-context.mts";
 
 const MIN_WIDTH = 320;
 const DEFAULT_WIDTH = 420;
@@ -74,6 +80,7 @@ type ChatMessage = {
 type ChatResponse = {
   chat_id: string;
   conversation_id: string;
+  document_ids: string[] | null;
   answer: string;
   mode: "general" | "course";
   evidence_status:
@@ -88,6 +95,7 @@ type ChatResponse = {
 type ChatConversationSummary = {
   conversation_id: string;
   course_id: string | null;
+  document_ids: string[] | null;
   title: string;
   updated_at: string;
 };
@@ -100,6 +108,7 @@ type ChatConversationListResponse = {
 type ChatConversationDetail = {
   conversation_id: string;
   course_id: string | null;
+  document_ids: string[] | null;
   turns: Array<
     ChatResponse & {
       question: string;
@@ -115,6 +124,31 @@ type SavedCourse = {
   course_id: string;
   title: string;
 };
+
+async function assistantRequestError(response: Response): Promise<Error> {
+  if (response.status === 409) {
+    const body: unknown = await response.json().catch(() => null);
+
+    if (
+      body &&
+      typeof body === "object" &&
+      "detail" in body &&
+      typeof body.detail === "string"
+    ) {
+      return new Error(body.detail);
+    }
+
+    return new Error(
+      "The conversation context is no longer available. Refresh or start a new chat.",
+    );
+  }
+
+  if (response.status === 401) {
+    return new Error("Please sign in to use the assistant.");
+  }
+
+  return new Error(`Assistant request failed (${response.status}).`);
+}
 
 function internalCitationLabel(citation: InternalCitation) {
   const location = citation.page_start
@@ -256,6 +290,7 @@ export default function AssistantWidget() {
   const [selectedCourseId, setSelectedCourseId] = useState<string>(
     courseId ?? "",
   );
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
 
   const conversationIdRef = useRef<string | null>(null);
   const [activeConversationId, setActiveConversationId] = useState<
@@ -281,6 +316,7 @@ export default function AssistantWidget() {
     /* eslint-disable react-hooks/set-state-in-effect */
     setActiveConversationId(null);
     setSelectedCourseId(courseId ?? "");
+    setSelectedDocumentIds([]);
     setMessages([]);
     setInput("");
     setLoading(false);
@@ -361,6 +397,7 @@ export default function AssistantWidget() {
     setHistoryError(null);
     conversationIdRef.current = null;
     setActiveConversationId(null);
+    setSelectedDocumentIds([]);
     setMessages([]);
     setInput("");
     setHintLevel(1);
@@ -440,6 +477,12 @@ export default function AssistantWidget() {
         throw new Error("Invalid conversation response.");
       }
 
+      const restoredDocumentIds = parseDocumentScope(data.document_ids);
+
+      if (restoredDocumentIds.length > 0 && !data.course_id) {
+        throw new Error("Invalid document conversation context.");
+      }
+
       const restoredMessages: ChatMessage[] = data.turns.flatMap((turn) =>
         turn.messages.flatMap((message, index): ChatMessage[] => {
           if (message.role !== "user" && message.role !== "assistant")
@@ -465,6 +508,7 @@ export default function AssistantWidget() {
       conversationIdRef.current = data.conversation_id;
       setActiveConversationId(data.conversation_id);
       setSelectedCourseId(data.course_id ?? "");
+      setSelectedDocumentIds(restoredDocumentIds);
       setMessages(restoredMessages);
       setInput("");
       setHintLevel(1);
@@ -485,6 +529,20 @@ export default function AssistantWidget() {
     if (nextCourseId === selectedCourseId) return;
     resetConversation();
     setSelectedCourseId(nextCourseId);
+  }
+
+  function handleDocumentSelection(nextSelection: string[]) {
+    if (
+      loading ||
+      restoring ||
+      conversationIdRef.current ||
+      !selectedCourseId
+    ) {
+      return;
+    }
+
+    setSelectedDocumentIds(nextSelection);
+    setError(null);
   }
 
   function handleResizeStart(event: PointerEvent<HTMLDivElement>) {
@@ -519,11 +577,12 @@ export default function AssistantWidget() {
     event.preventDefault();
 
     const question = input.trim();
-    if (!question || loading) return;
+    if (!question || loading || restoring || historyOpen) return;
 
     const requestVersion = requestVersionRef.current;
     const questionMessageId = crypto.randomUUID();
     const selectedCourse = selectedCourseId;
+    const selectedDocuments = selectedDocumentIds;
 
     setError(null);
     setLoading(true);
@@ -555,16 +614,30 @@ export default function AssistantWidget() {
           ...(selectedCourse
             ? { course_id: selectedCourse, hint_level: 1 }
             : {}),
+          ...documentScopePayload(selectedDocuments),
         }),
       });
 
       if (!response.ok) {
-        throw new Error(`Assistant request failed (${response.status}).`);
+        throw await assistantRequestError(response);
       }
 
       const data: ChatResponse = await response.json();
       if (requestVersionRef.current !== requestVersion) return;
-      if (!data.conversation_id) throw new Error("Missing conversation ID.");
+
+      if (
+        !data.conversation_id ||
+        (conversationIdRef.current &&
+          data.conversation_id !== conversationIdRef.current)
+      ) {
+        throw new Error("Conversation ID mismatch.");
+      }
+
+      if (!sameDocumentScope(selectedDocuments, data.document_ids)) {
+        throw new Error(
+          "The returned document context does not match your selection.",
+        );
+      }
 
       conversationIdRef.current = data.conversation_id;
       setActiveConversationId(data.conversation_id);
@@ -591,7 +664,11 @@ export default function AssistantWidget() {
         current.filter((message) => message.id !== questionMessageId),
       );
       setInput(question);
-      setError("Failed to get a response. Please try again.");
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Failed to get a response. Please try again.",
+      );
     } finally {
       if (requestVersionRef.current === requestVersion) {
         setLoading(false);
@@ -604,6 +681,8 @@ export default function AssistantWidget() {
 
     if (
       loading ||
+      restoring ||
+      historyOpen ||
       !activeQuestion ||
       !activeCourseId ||
       !conversationId ||
@@ -614,6 +693,7 @@ export default function AssistantWidget() {
 
     const requestVersion = requestVersionRef.current;
     const nextLevel = hintLevel + 1;
+    const selectedDocuments = selectedDocumentIds;
 
     setError(null);
     setLoading(true);
@@ -629,17 +709,24 @@ export default function AssistantWidget() {
           conversation_id: conversationId,
           hint_level: nextLevel,
           course_id: activeCourseId,
+          ...documentScopePayload(selectedDocuments),
         }),
       });
 
       if (!response.ok) {
-        throw new Error(`Assistant request failed (${response.status}).`);
+        throw await assistantRequestError(response);
       }
 
       const data: ChatResponse = await response.json();
       if (requestVersionRef.current !== requestVersion) return;
       if (data.conversation_id !== conversationId)
         throw new Error("Conversation ID mismatch.");
+
+      if (!sameDocumentScope(selectedDocuments, data.document_ids)) {
+        throw new Error(
+          "The returned document context does not match your selection.",
+        );
+      }
 
       setMessages((current) => [
         ...current,
@@ -658,7 +745,11 @@ export default function AssistantWidget() {
     } catch (error) {
       if (requestVersionRef.current !== requestVersion) return;
       console.error("Unable to generate next hint.", error);
-      setError("Failed to get the next hint. Please try again.");
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Failed to get the next hint. Please try again.",
+      );
     } finally {
       if (requestVersionRef.current === requestVersion) {
         setLoading(false);
@@ -780,6 +871,17 @@ export default function AssistantWidget() {
                 </option>
               ))}
             </select>
+
+            {!historyOpen && selectedCourseId && (
+              <DocumentContextSelector
+                key={`${selectedCourseId}:${activeConversationId ?? "new"}`}
+                courseId={selectedCourseId}
+                selected={selectedDocumentIds}
+                locked={activeConversationId !== null}
+                disabled={loading || restoring}
+                onChange={handleDocumentSelection}
+              />
+            )}
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
@@ -839,6 +941,11 @@ export default function AssistantWidget() {
                       {item.course_id ?? "General"} ·{" "}
                       {new Date(item.updated_at).toLocaleDateString()}
                     </span>
+                    {(item.document_ids?.length ?? 0) > 0 && (
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {item.document_ids?.length} selected document(s)
+                      </span>
+                    )}
                   </button>
                 ))}
 
@@ -936,7 +1043,7 @@ export default function AssistantWidget() {
 
                 <Button
                   type="submit"
-                  disabled={!input.trim() || loading}
+                  disabled={!input.trim() || loading || restoring}
                   className="w-auto shrink-0 px-4"
                 >
                   {loading ? "Thinking..." : "Send"}

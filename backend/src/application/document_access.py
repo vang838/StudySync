@@ -10,8 +10,8 @@ from src.db.models import (
 )
 
 
-def ready_document_scope(*, user_id: int, course_id: str, document_ids: list[str] | None = None):
-    """Select the latest ready document versions accessible to a student."""
+def accessible_document_scope(*, user_id: int, course_id: str, document_ids: list[str] | None = None):
+    """Select the latest document versions accessible to a student."""
     version_candidate = aliased(DocumentVersionRecord)
     job_candidate = aliased(IngestionJobRecord)
 
@@ -60,16 +60,13 @@ def ready_document_scope(*, user_id: int, course_id: str, document_ids: list[str
             DocumentVersionRecord,
             DocumentVersionRecord.document_id == DocumentRecord.document_id,
         )
-        .join(
+        .outerjoin(
             IngestionJobRecord,
-            IngestionJobRecord.version_id == DocumentVersionRecord.version_id,
+            IngestionJobRecord.job_id == latest_job,
         )
         .where(
             DocumentRecord.course_id == course_id,
             DocumentVersionRecord.version_id == latest_version,
-            IngestionJobRecord.job_id == latest_job,
-            IngestionJobRecord.status == "ready",
-            IngestionJobRecord.current_stage == "indexed",
             or_(ownership, publication, DocumentRecord.is_published.is_(True)),
         )
     )
@@ -78,3 +75,15 @@ def ready_document_scope(*, user_id: int, course_id: str, document_ids: list[str
         statement = statement.where(DocumentRecord.document_id.in_(document_ids))
 
     return statement
+
+
+def ready_document_scope(*, user_id: int, course_id: str, document_ids: list[str] | None = None):
+    """Select the latest ready document versions accessible to a student."""
+    return accessible_document_scope(
+        user_id=user_id,
+        course_id=course_id,
+        document_ids=document_ids,
+    ).where(
+        IngestionJobRecord.status == "ready",
+        IngestionJobRecord.current_stage == "indexed",
+    )
