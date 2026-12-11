@@ -21,6 +21,12 @@ RESPONSE_FORMATTING_INSTRUCTIONS = (
     "Use valid LaTeX commands, balanced delimiters, and braces for grouped subscripts and superscripts. "
     "Use fenced code blocks with language identifiers for code. "
     "Escape literal dollar signs outside math.\n"
+    "Inside Markdown tables, use inline math only and keep each table row on one line. "
+    "Do not use literal pipe characters inside mathematical expressions in table cells. "
+    r"Use \lvert and \rvert for absolute values, \lVert and \rVert for norms, "
+    r"\mid for mathematical relations and conditional probability, "
+    r"and \begin{vmatrix}...\end{vmatrix} for determinants. "
+    "Place long equations, large matrices, and multiline derivations outside tables.\n"
     "Explain mathematical steps when appropriate without revealing answers prohibited by hint instructions.\n\n"
     f"{MATHEMATICAL_ACCURACY_INSTRUCTIONS}"
 )
