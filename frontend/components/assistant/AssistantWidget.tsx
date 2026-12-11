@@ -1,4 +1,3 @@
-
 "use client";
 
 import {
@@ -11,8 +10,13 @@ import {
 
 import { useParams, usePathname } from "next/navigation";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Cancel01Icon, Clock01Icon, NoteEditIcon } from "@hugeicons/core-free-icons";
+import {
+  Cancel01Icon,
+  Clock01Icon,
+  NoteEditIcon,
+} from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
+import AssistantMarkdown from "@/components/assistant/AssistantMarkdown";
 
 const MIN_WIDTH = 320;
 const DEFAULT_WIDTH = 420;
@@ -58,7 +62,11 @@ type ChatMessage = {
   role: "user" | "assistant";
   content: string;
   mode?: "general" | "course";
-  evidenceStatus?: "not_applicable" | "sufficient" | "conflicting" | "insufficient";
+  evidenceStatus?:
+    | "not_applicable"
+    | "sufficient"
+    | "conflicting"
+    | "insufficient";
   citations?: Citation[];
   claims?: GeneratedClaim[];
 };
@@ -68,7 +76,11 @@ type ChatResponse = {
   conversation_id: string;
   answer: string;
   mode: "general" | "course";
-  evidence_status: "not_applicable" | "sufficient" | "conflicting" | "insufficient";
+  evidence_status:
+    | "not_applicable"
+    | "sufficient"
+    | "conflicting"
+    | "insufficient";
   citations: Citation[];
   claims: GeneratedClaim[];
 };
@@ -88,10 +100,15 @@ type ChatConversationListResponse = {
 type ChatConversationDetail = {
   conversation_id: string;
   course_id: string | null;
-  turns: Array<ChatResponse & {
-    question: string;
-    messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
-  }>;
+  turns: Array<
+    ChatResponse & {
+      question: string;
+      messages: Array<{
+        role: "user" | "assistant" | "system";
+        content: string;
+      }>;
+    }
+  >;
 };
 
 type SavedCourse = {
@@ -111,9 +128,15 @@ function internalCitationLabel(citation: InternalCitation) {
     .join(" · ");
 }
 
-function CitationList({ citations, claim }: { citations: Citation[]; claim: GeneratedClaim }) {
+function CitationList({
+  citations,
+  claim,
+}: {
+  citations: Citation[];
+  claim: GeneratedClaim;
+}) {
   const claimCitations = citations.filter((citation) =>
-    citation.claim_ids.includes(claim.claim_id)
+    citation.claim_ids.includes(claim.claim_id),
   );
 
   if (claimCitations.length === 0) {
@@ -126,12 +149,20 @@ function CitationList({ citations, claim }: { citations: Citation[]; claim: Gene
       <ol className="mt-1 list-decimal space-y-1 pl-4 text-muted-foreground">
         {claimCitations.map((citation, index) => {
           const relationship = claim.evidence.find(
-            (association) => association.evidence_id === citation.evidence_id
+            (association) => association.evidence_id === citation.evidence_id,
           )?.relationship;
 
           return (
-            <li key={citation.evidence_id ?? `${citation.source_type}-${index}`}>
-              <span className={relationship === "contradicts" ? "font-medium text-amber-700 dark:text-amber-400" : "font-medium"}>
+            <li
+              key={citation.evidence_id ?? `${citation.source_type}-${index}`}
+            >
+              <span
+                className={
+                  relationship === "contradicts"
+                    ? "font-medium text-amber-700 dark:text-amber-400"
+                    : "font-medium"
+                }
+              >
                 {relationship === "contradicts" ? "Conflicts" : "Supports"}
               </span>
               {" — "}
@@ -156,24 +187,38 @@ function CitationList({ citations, claim }: { citations: Citation[]; claim: Gene
 }
 
 function AssistantMessageContent({ message }: { message: ChatMessage }) {
+  if (message.role === "user") {
+    return (
+      <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {message.content}
+      </div>
+    );
+  }
+
   const claims = message.claims ?? [];
   const hasUnresolvedClaim = claims.some((claim) => claim.is_insufficient);
 
   if (claims.length === 0) {
-    return <div>{message.content}</div>;
+    return <AssistantMarkdown content={message.content} />;
   }
 
   if (hasUnresolvedClaim) {
     return (
       <>
-        <div>{message.content}</div>
-        {message.evidenceStatus === "conflicting" && claims.map((claim) => (
-          <div key={claim.claim_id} className="mt-3 border-t border-border/60 pt-2">
-            <div className="text-xs font-medium">Disputed claim</div>
-            <div className="mt-1">{claim.text}</div>
-            <CitationList citations={message.citations ?? []} claim={claim} />
-          </div>
-        ))}
+        <AssistantMarkdown content={message.content} />
+        {message.evidenceStatus === "conflicting" &&
+          claims.map((claim) => (
+            <div
+              key={claim.claim_id}
+              className="mt-3 min-w-0 border-t border-border/60 pt-2"
+            >
+              <div className="text-xs font-medium">Disputed claim</div>
+              <div className="mt-1">
+                <AssistantMarkdown content={claim.text} />
+              </div>
+              <CitationList citations={message.citations ?? []} claim={claim} />
+            </div>
+          ))}
       </>
     );
   }
@@ -181,8 +226,8 @@ function AssistantMessageContent({ message }: { message: ChatMessage }) {
   return (
     <div className="space-y-3">
       {claims.map((claim) => (
-        <div key={claim.claim_id}>
-          <div>{claim.text}</div>
+        <div key={claim.claim_id} className="min-w-0">
+          <AssistantMarkdown content={claim.text} />
           <CitationList citations={message.citations ?? []} claim={claim} />
         </div>
       ))}
@@ -193,7 +238,9 @@ function AssistantMessageContent({ message }: { message: ChatMessage }) {
 export default function AssistantWidget() {
   const pathname = usePathname();
   const params = useParams<{ courseId?: string }>();
-  const courseId = params.courseId ? decodeURIComponent(params.courseId) : undefined;
+  const courseId = params.courseId
+    ? decodeURIComponent(params.courseId)
+    : undefined;
 
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(DEFAULT_WIDTH);
@@ -207,11 +254,13 @@ export default function AssistantWidget() {
   const [error, setError] = useState<string | null>(null);
   const [savedCourses, setSavedCourses] = useState<SavedCourse[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(
-    courseId ?? ""
+    courseId ?? "",
   );
 
   const conversationIdRef = useRef<string | null>(null);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState<
+    string | null
+  >(null);
   const requestVersionRef = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [histories, setHistories] = useState<ChatConversationSummary[]>([]);
@@ -258,10 +307,9 @@ export default function AssistantWidget() {
           throw new Error("Invalid user ID.");
         }
 
-        const response = await fetch(
-          `/api/courses/saved?user_id=${userId}`,
-          { signal: controller.signal }
-        );
+        const response = await fetch(`/api/courses/saved?user_id=${userId}`, {
+          signal: controller.signal,
+        });
 
         if (!response.ok) {
           throw new Error("Failed to load saved courses.");
@@ -289,13 +337,11 @@ export default function AssistantWidget() {
   }, [open]);
 
   useEffect(() => {
-    const assistantWidth = open
-      ? `min(${width}px, 66.6667vw)`
-      : "0px";
+    const assistantWidth = open ? `min(${width}px, 66.6667vw)` : "0px";
 
     document.documentElement.style.setProperty(
       "--assistant-width",
-      assistantWidth
+      assistantWidth,
     );
 
     return () => {
@@ -317,10 +363,10 @@ export default function AssistantWidget() {
     setActiveConversationId(null);
     setMessages([]);
     setInput("");
-    setLoading(false);
     setHintLevel(1);
     setActiveQuestion("");
     setActiveCourseId("");
+    setLoading(false);
     setError(null);
   }
 
@@ -330,21 +376,28 @@ export default function AssistantWidget() {
     setHistoryError(null);
 
     try {
-      const response = await fetch(`/api/chat/conversations?limit=20&offset=${offset}`, {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(`Unable to load history (${response.status}).`);
+      const response = await fetch(
+        `/api/chat/conversations?limit=20&offset=${offset}`,
+        {
+          cache: "no-store",
+        },
+      );
+      if (!response.ok)
+        throw new Error(`Unable to load history (${response.status}).`);
 
       const data: ChatConversationListResponse = await response.json();
       if (historyRequestVersionRef.current !== requestVersion) return;
-      setHistories((current) => append ? [...current, ...data.items] : data.items);
+      setHistories((current) =>
+        append ? [...current, ...data.items] : data.items,
+      );
       setHistoryHasMore(data.has_more);
     } catch (error) {
       if (historyRequestVersionRef.current !== requestVersion) return;
       console.error("Unable to load chat history.", error);
       setHistoryError("Unable to load conversations. Please try again.");
     } finally {
-      if (historyRequestVersionRef.current === requestVersion) setHistoryLoading(false);
+      if (historyRequestVersionRef.current === requestVersion)
+        setHistoryLoading(false);
     }
   }
 
@@ -369,32 +422,44 @@ export default function AssistantWidget() {
     setHistoryError(null);
 
     try {
-      const response = await fetch(`/api/chat/conversations/${encodeURIComponent(item.conversation_id)}`, {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(`Unable to load conversation (${response.status}).`);
+      const response = await fetch(
+        `/api/chat/conversations/${encodeURIComponent(item.conversation_id)}`,
+        {
+          cache: "no-store",
+        },
+      );
+      if (!response.ok)
+        throw new Error(`Unable to open conversation (${response.status}).`);
 
       const data: ChatConversationDetail = await response.json();
       if (requestVersionRef.current !== requestVersion) return;
-      if (data.conversation_id !== item.conversation_id || !Array.isArray(data.turns)) {
+      if (
+        data.conversation_id !== item.conversation_id ||
+        !Array.isArray(data.turns)
+      ) {
         throw new Error("Invalid conversation response.");
       }
 
       const restoredMessages: ChatMessage[] = data.turns.flatMap((turn) =>
         turn.messages.flatMap((message, index): ChatMessage[] => {
-          if (message.role !== "user" && message.role !== "assistant") return [];
-          return [{
-            id: `${turn.chat_id}-${index}`,
-            role: message.role,
-            content: message.content,
-            ...(message.role === "assistant" ? {
-              mode: turn.mode,
-              evidenceStatus: turn.evidence_status,
-              citations: turn.citations,
-              claims: turn.claims,
-            } : {}),
-          }];
-        })
+          if (message.role !== "user" && message.role !== "assistant")
+            return [];
+          return [
+            {
+              id: `${turn.chat_id}-${index}`,
+              role: message.role,
+              content: message.content,
+              ...(message.role === "assistant"
+                ? {
+                    mode: turn.mode,
+                    evidenceStatus: turn.evidence_status,
+                    citations: turn.citations,
+                    claims: turn.claims,
+                  }
+                : {}),
+            },
+          ];
+        }),
       );
 
       conversationIdRef.current = data.conversation_id;
@@ -484,8 +549,12 @@ export default function AssistantWidget() {
         },
         body: JSON.stringify({
           question,
-          ...(conversationIdRef.current ? { conversation_id: conversationIdRef.current } : {}),
-          ...(selectedCourse ? { course_id: selectedCourse, hint_level: 1 } : {}),
+          ...(conversationIdRef.current
+            ? { conversation_id: conversationIdRef.current }
+            : {}),
+          ...(selectedCourse
+            ? { course_id: selectedCourse, hint_level: 1 }
+            : {}),
         }),
       });
 
@@ -518,7 +587,9 @@ export default function AssistantWidget() {
       if (requestVersionRef.current !== requestVersion) return;
 
       console.error("Unable to generate assistant response.", error);
-      setMessages((current) => current.filter((message) => message.id !== questionMessageId));
+      setMessages((current) =>
+        current.filter((message) => message.id !== questionMessageId),
+      );
       setInput(question);
       setError("Failed to get a response. Please try again.");
     } finally {
@@ -531,7 +602,13 @@ export default function AssistantWidget() {
   async function handleNextHint() {
     const conversationId = conversationIdRef.current;
 
-    if (loading || !activeQuestion || !activeCourseId || !conversationId || hintLevel >= 4) {
+    if (
+      loading ||
+      !activeQuestion ||
+      !activeCourseId ||
+      !conversationId ||
+      hintLevel >= 4
+    ) {
       return;
     }
 
@@ -561,7 +638,8 @@ export default function AssistantWidget() {
 
       const data: ChatResponse = await response.json();
       if (requestVersionRef.current !== requestVersion) return;
-      if (data.conversation_id !== conversationId) throw new Error("Conversation ID mismatch.");
+      if (data.conversation_id !== conversationId)
+        throw new Error("Conversation ID mismatch.");
 
       setMessages((current) => [
         ...current,
@@ -579,7 +657,6 @@ export default function AssistantWidget() {
       setHintLevel(nextLevel);
     } catch (error) {
       if (requestVersionRef.current !== requestVersion) return;
-
       console.error("Unable to generate next hint.", error);
       setError("Failed to get the next hint. Please try again.");
     } finally {
@@ -603,8 +680,9 @@ export default function AssistantWidget() {
 
       {open && (
         <aside
-          className={`@container fixed right-0 top-0 z-50 flex h-screen flex-col border-l bg-background shadow-xl ${resizing ? "select-none" : ""
-            }`}
+          className={`@container fixed right-0 top-0 z-50 flex h-screen flex-col border-l bg-background shadow-xl ${
+            resizing ? "select-none" : ""
+          }`}
           style={{
             width: `${width}px`,
             maxWidth: "66.6667vw",
@@ -629,13 +707,19 @@ export default function AssistantWidget() {
                   type="button"
                   variant={historyOpen ? "secondary" : "ghost"}
                   size="icon"
-                  aria-label={historyOpen ? "Back to chat" : "Show chat history"}
+                  aria-label={
+                    historyOpen ? "Back to chat" : "Show chat history"
+                  }
                   title={historyOpen ? "Back to chat" : "Chat history"}
                   aria-pressed={historyOpen}
                   onClick={toggleHistory}
                   disabled={loading || restoring}
                 >
-                  <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} aria-hidden="true" />
+                  <HugeiconsIcon
+                    icon={Clock01Icon}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
                 </Button>
                 <Button
                   type="button"
@@ -647,7 +731,11 @@ export default function AssistantWidget() {
                   disabled={loading || restoring}
                   className="@min-[440px]:w-auto @min-[440px]:px-3"
                 >
-                  <HugeiconsIcon icon={NoteEditIcon} strokeWidth={2} aria-hidden="true" />
+                  <HugeiconsIcon
+                    icon={NoteEditIcon}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
                   <span className="hidden @min-[440px]:inline">New Chat</span>
                 </Button>
                 <Button
@@ -658,7 +746,11 @@ export default function AssistantWidget() {
                   title="Close assistant"
                   onClick={() => setOpen(false)}
                 >
-                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} aria-hidden="true" />
+                  <HugeiconsIcon
+                    icon={Cancel01Icon}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
                 </Button>
               </div>
             </div>
@@ -671,12 +763,17 @@ export default function AssistantWidget() {
               className="mt-3 w-full min-w-0 rounded-md border border-input bg-background px-2 py-1 text-sm"
             >
               <option value="">General</option>
-              {courseId && !savedCourses.some((course) => course.course_id === courseId) && (
-                <option value={courseId}>{courseId}</option>
-              )}
-              {selectedCourseId && selectedCourseId !== courseId && !savedCourses.some(
-                (course) => course.course_id === selectedCourseId
-              ) && <option value={selectedCourseId}>{selectedCourseId}</option>}
+              {courseId &&
+                !savedCourses.some(
+                  (course) => course.course_id === courseId,
+                ) && <option value={courseId}>{courseId}</option>}
+              {selectedCourseId &&
+                selectedCourseId !== courseId &&
+                !savedCourses.some(
+                  (course) => course.course_id === selectedCourseId,
+                ) && (
+                  <option value={selectedCourseId}>{selectedCourseId}</option>
+                )}
               {savedCourses.map((course) => (
                 <option key={course.course_id} value={course.course_id}>
                   {course.title}
@@ -687,7 +784,10 @@ export default function AssistantWidget() {
 
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
             {historyOpen ? (
-              <section aria-label="Conversation history" className="flex flex-col gap-3">
+              <section
+                aria-label="Conversation history"
+                className="flex flex-col gap-3"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-semibold">Recent conversations</h3>
                   <Button
@@ -703,12 +803,20 @@ export default function AssistantWidget() {
                   </Button>
                 </div>
 
-                {historyError && <p role="alert" className="text-sm text-destructive">{historyError}</p>}
+                {historyError && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {historyError}
+                  </p>
+                )}
                 {historyLoading && histories.length === 0 && (
-                  <p role="status" className="text-sm text-muted-foreground">Loading conversations...</p>
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Loading conversations...
+                  </p>
                 )}
                 {!historyLoading && histories.length === 0 && !historyError && (
-                  <p className="text-sm text-muted-foreground">No saved conversations yet.</p>
+                  <p className="text-sm text-muted-foreground">
+                    No saved conversations yet.
+                  </p>
                 )}
 
                 {histories.map((item) => (
@@ -717,12 +825,19 @@ export default function AssistantWidget() {
                     type="button"
                     onClick={() => void restoreConversation(item)}
                     disabled={historyLoading || restoring}
-                    aria-current={activeConversationId === item.conversation_id ? "true" : undefined}
+                    aria-current={
+                      activeConversationId === item.conversation_id
+                        ? "true"
+                        : undefined
+                    }
                     className="w-full min-w-0 rounded-lg border border-input p-3 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50 aria-[current=true]:border-secondary"
                   >
-                    <span className="block truncate text-sm font-medium">{item.title}</span>
+                    <span className="block truncate text-sm font-medium">
+                      {item.title}
+                    </span>
                     <span className="mt-1 block text-xs text-muted-foreground">
-                      {item.course_id ?? "General"} · {new Date(item.updated_at).toLocaleDateString()}
+                      {item.course_id ?? "General"} ·{" "}
+                      {new Date(item.updated_at).toLocaleDateString()}
                     </span>
                   </button>
                 ))}
@@ -738,20 +853,26 @@ export default function AssistantWidget() {
                     {historyLoading ? "Loading..." : "Load older conversations"}
                   </Button>
                 )}
-                {restoring && <p role="status" className="text-sm text-muted-foreground">Opening conversation...</p>}
+                {restoring && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Opening conversation...
+                  </p>
+                )}
               </section>
             ) : messages.length === 0 ? (
               <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted-foreground">
-                Ask questions about your studies, coursework, or anything else you need help with.
+                Ask questions about your studies, coursework, or anything else
+                you need help with.
               </div>
             ) : (
               messages.map((message) => (
                 <div
                   key={message.id}
-                  className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${message.role === "user"
-                    ? "ml-auto bg-primary text-primary-foreground"
-                    : "mr-auto bg-muted"
-                    }`}
+                  className={`min-w-0 rounded-lg px-3 py-2 text-sm ${
+                    message.role === "user"
+                      ? "ml-auto max-w-[85%] bg-primary text-primary-foreground"
+                      : "mr-auto w-full max-w-full bg-muted"
+                  }`}
                 >
                   {message.evidenceStatus === "conflicting" && (
                     <div className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-400">
@@ -787,33 +908,42 @@ export default function AssistantWidget() {
             )}
           </div>
 
-          {!historyOpen && <div className="border-t p-4">
-            {activeQuestion && activeCourseId && hintLevel < 4 && !loading && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleNextHint}
-                className="mb-3 w-full"
-              >
-                Next Hint (Level {hintLevel + 1})
-              </Button>
-            )}
+          {!historyOpen && (
+            <div className="border-t p-4">
+              {activeQuestion &&
+                activeCourseId &&
+                hintLevel < 4 &&
+                !loading && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleNextHint}
+                    className="mb-3 w-full"
+                  >
+                    Next Hint (Level {hintLevel + 1})
+                  </Button>
+                )}
 
-            <form onSubmit={handleSubmit} className="flex gap-2">
-              <input
-                type="text"
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                placeholder="Ask a question..."
-                aria-label="Ask the AI assistant"
-                className="h-10 flex-1 rounded-md border border-input bg-background px-3 text-sm outline-none"
-              />
+              <form onSubmit={handleSubmit} className="flex gap-2">
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  placeholder="Ask a question..."
+                  aria-label="Ask the AI assistant"
+                  className="h-10 flex-1 rounded-md border border-input bg-background px-3 text-sm outline-none"
+                />
 
-              <Button type="submit" disabled={!input.trim() || loading} className="w-auto shrink-0 px-4">
-                {loading ? "Thinking..." : "Send"}
-              </Button>
-            </form>
-          </div>}
+                <Button
+                  type="submit"
+                  disabled={!input.trim() || loading}
+                  className="w-auto shrink-0 px-4"
+                >
+                  {loading ? "Thinking..." : "Send"}
+                </Button>
+              </form>
+            </div>
+          )}
         </aside>
       )}
     </>
