@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from src.application.rag_service import RAGService
+from src.application.query_rewriting_service import QueryRewritingService
 from src.application.response_formatting import RESPONSE_FORMATTING_INSTRUCTIONS
 
 from src.ports.llm import LLMPort
@@ -118,6 +119,7 @@ class AssistantService:
         self._llm = llm
         self._rag_service = rag_service
         self._course_repository = course_repository
+        self._query_rewriter = QueryRewritingService(llm)
 
     def generate(
         self,
@@ -152,13 +154,15 @@ class AssistantService:
             if not document_ids or any(not document_id.strip() for document_id in document_ids):
                 raise ValueError("Document selection must contain valid document IDs")
 
+            retrieval_query = self._query_rewriter.rewrite(question=question, history=history)
+
             result = self._rag_service.generate(
                 question=question,
                 course_id=course_id.strip(),
                 document_ids=sorted({document_id.strip() for document_id in document_ids}),
                 hint_level=hint_level,
                 source_policy="internal_only",
-                retrieval_query=question,
+                retrieval_query=retrieval_query,
             )
 
             return AssistantResult(
@@ -191,9 +195,12 @@ class AssistantService:
             else "internal_only"
         )
 
+        retrieval_question = question
         intent = "course" if source_policy == "external_only" else self._METADATA_QUESTIONS.get(normalized_question)
+
         if intent is None:
-            intent = self._classify(question, course_context)
+            retrieval_question = self._query_rewriter.rewrite(question=question, history=history)
+            intent = self._classify(retrieval_question, course_context)
 
         if intent not in ("general", "course"):
             answer = (
@@ -204,7 +211,7 @@ class AssistantService:
             return AssistantResult(answer=answer, mode="course", citations=[])
 
         if intent == "course":
-            retrieval_query = self._build_retrieval_query(question, course_context, source_policy)
+            retrieval_query = self._build_retrieval_query(retrieval_question, course_context, source_policy)
             result = self._rag_service.generate(
                 question=question,
                 course_id=course_id,
