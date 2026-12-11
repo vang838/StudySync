@@ -5,11 +5,16 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, 
 
 
 def validate_password_strength(value: str) -> str:
-    if len(value) < 8 or not any(character.isupper() for character in value) or not any(
-        not character.isalnum() for character in value
+    if (
+        len(value) < 8
+        or not any(character.isupper() for character in value)
+        or not any(not character.isalnum() for character in value)
     ):
-        raise ValueError("Password must be at least 8 characters and include an uppercase letter and special character.")
+        raise ValueError(
+            "Password must be at least 8 characters and include an uppercase letter and special character."
+        )
     return value
+
 
 from src.schemas.retrieval import Citation, GeneratedClaim
 
@@ -36,7 +41,9 @@ class NotificationPreferenceRequest(BaseModel):
 
 
 class NotificationCreateRequest(BaseModel):
-    type: Literal["forum_reply", "study_task", "study_material", "challenge_completed", "course_file_upload", "saved_course_post"]
+    type: Literal[
+        "forum_reply", "study_task", "study_material", "challenge_completed", "course_file_upload", "saved_course_post"
+    ]
     title: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=1000)
     link: str | None = Field(default=None, max_length=500)
@@ -156,8 +163,16 @@ class DocumentDeleteResponse(BaseModel):
 class ChatCreateRequest(BaseModel):
     conversation_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     course_id: str | None = None
+    document_ids: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]] | None = (
+        Field(default=None, min_length=1, max_length=20)
+    )
     question: str = Field(min_length=1)
     hint_level: Literal[1, 2, 3, 4] | None = None
+
+    @field_validator("document_ids")
+    @classmethod
+    def normalize_document_ids(cls, value: list[str] | None) -> list[str] | None:
+        return sorted(set(value)) if value is not None else None
 
 
 class ChatMessage(BaseModel):
@@ -170,6 +185,7 @@ class ChatThread(BaseModel):
     chat_id: str
     conversation_id: str
     course_id: str | None
+    document_ids: list[str] | None = None
     question: str
     answer: str
     created_at: datetime
@@ -242,7 +258,9 @@ class StudyTaskData(BaseModel):
     depends_on: list[str] = Field(default_factory=list, max_length=100, alias="dependsOn")
     recurrence: Literal["none", "weekly"] = "none"
     last_pomodoro_session_id: str | None = Field(
-        default=None, alias="lastPomodoroSessionId", max_length=64,
+        default=None,
+        alias="lastPomodoroSessionId",
+        max_length=64,
     )
     updated_at: datetime = Field(alias="updatedAt")
 
