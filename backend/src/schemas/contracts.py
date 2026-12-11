@@ -154,6 +154,7 @@ class DocumentDeleteResponse(BaseModel):
 
 
 class ChatCreateRequest(BaseModel):
+    conversation_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     course_id: str | None = None
     question: str = Field(min_length=1)
     hint_level: Literal[1, 2, 3, 4] | None = None
@@ -167,6 +168,7 @@ class ChatMessage(BaseModel):
 
 class ChatThread(BaseModel):
     chat_id: str
+    conversation_id: str
     course_id: str | None
     question: str
     answer: str
@@ -178,10 +180,12 @@ class ChatThread(BaseModel):
     citations: list[Citation]
     claims: list[GeneratedClaim]
 
+
 class CardInput(BaseModel):
     flashcard_id: int | None = Field(default=None, gt=0)
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
 
 class SetInput(BaseModel):
     course_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -189,11 +193,13 @@ class SetInput(BaseModel):
     description: str | None = None
     cards: list[CardInput] = Field(min_length=1)
 
+
 class CardOut(CardInput):
     model_config = ConfigDict(from_attributes=True)
 
     flashcard_id: int
     position: int
+
 
 class SetOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -206,8 +212,74 @@ class SetOut(BaseModel):
     created_at: datetime
     cards: list[CardOut]
 
+
 class RatingInput(BaseModel):
     rating: Literal["easy", "practice", "hard"]
 
+
+class StudyTaskData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str = Field(min_length=1, max_length=36)
+    title: str = Field(min_length=1, max_length=200)
+    due_date: str = Field(
+        default="",
+        alias="dueDate",
+        pattern=r"^$|^\d{4}-\d{2}-\d{2}$",
+    )
+    course: str = Field(default="", max_length=200)
+    completed: bool = False
+    importance: Literal["high", "medium", "low"] = "medium"
+    kind: Literal["academic", "administrative", "optional"] = "academic"
+    quadrant: Literal["do-first", "schedule", "delegate", "eliminate"] = "schedule"
+    quadrant_override: Literal["do-first", "schedule", "delegate", "eliminate"] | None = Field(
+        default=None,
+        alias="quadrantOverride",
+    )
+    estimated_hours: float = Field(default=1, ge=0, le=500, alias="estimatedHours")
+    estimated_pomodoros: int = Field(default=1, ge=0, le=1000, alias="estimatedPomodoros")
+    completed_pomodoros: int = Field(default=0, ge=0, alias="completedPomodoros")
+    depends_on: list[str] = Field(default_factory=list, max_length=100, alias="dependsOn")
+    recurrence: Literal["none", "weekly"] = "none"
+    last_pomodoro_session_id: str | None = Field(
+        default=None, alias="lastPomodoroSessionId", max_length=64,
+    )
+    updated_at: datetime = Field(alias="updatedAt")
+
+    @field_validator("title")
+    @classmethod
+    def normalize_task_title(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Task title cannot be empty.")
+        return normalized
+
+    @field_validator("due_date")
+    @classmethod
+    def validate_due_date(cls, value: str) -> str:
+        if value:
+            datetime.strptime(value, "%Y-%m-%d")
+        return value
+
+
+class StudyTasksResponse(BaseModel):
+    tasks: list[StudyTaskData]
+    auto_prioritization_enabled: bool = Field(alias="autoPrioritizationEnabled")
+
+
+class StudyPlannerSettingsUpdate(BaseModel):
+    auto_prioritization_enabled: bool = Field(alias="autoPrioritizationEnabled")
+
+
 class ChatCreateResponse(ChatThread):
     pass
+
+
+class DocumentIngestionStatusResponse(BaseModel):
+    document_id: str
+    job_id: str
+    status: Literal["queued", "processing", "ready", "failed"]
+    current_stage: str | None
+    retry_count: int
+    failure_code: str | None
+    completed_at: datetime | None
