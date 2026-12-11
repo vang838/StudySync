@@ -1,7 +1,7 @@
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
+
+import { assistantMarkdownOptions } from "./assistant-markdown-options.mjs";
+import styles from "./AssistantMarkdown.module.css";
 
 type AssistantMarkdownProps = {
   content: string;
@@ -36,6 +36,7 @@ export default function AssistantMarkdown({ content }: AssistantMarkdownProps) {
   return (
     <div
       className={[
+        styles.root,
         "min-w-0 space-y-2 leading-relaxed [overflow-wrap:anywhere]",
         "[&_h1]:text-lg [&_h1]:font-semibold",
         "[&_h2]:text-base [&_h2]:font-semibold",
@@ -68,19 +69,7 @@ export default function AssistantMarkdown({ content }: AssistantMarkdownProps) {
       ].join(" ")}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[
-          [
-            rehypeKatex,
-            {
-              trust: false,
-              maxSize: 10,
-              maxExpand: 1000,
-            },
-          ],
-        ]}
-        skipHtml
-        disallowedElements={["img"]}
+        {...assistantMarkdownOptions}
         components={{
           table: ({ children }) => (
             <div className="max-w-full overflow-x-auto">
