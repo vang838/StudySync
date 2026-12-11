@@ -1,18 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function POST(request: NextRequest) {
-  const backendBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://127.0.0.1:8000';
+  const backendBaseUrl = process.env.API_BASE_URL ?? 'http://127.0.0.1:8000';
   const targetUrl = new URL('/api/v1/chat', backendBaseUrl);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 130000);
 
   try {
     const payload = await request.json();
+    const sessionToken = request.cookies.get('studysync_session')?.value;
+
     const response = await fetch(targetUrl.toString(), {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         accept: 'application/json',
+        ...(sessionToken ? { cookie: `studysync_session=${sessionToken}` } : {}),
       },
       signal: controller.signal,
       body: JSON.stringify(payload),

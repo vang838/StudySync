@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 
 async function proxyForumBookmarkMutation(
@@ -5,7 +6,7 @@ async function proxyForumBookmarkMutation(
   params: Promise<{ courseId: string; postId: string }>,
   method: "POST" | "DELETE",
 ) {
-  const backendBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
+  const backendBaseUrl = process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
   const incomingUrl = new URL(request.url);
   const { courseId, postId } = await params;
   const normalizedCourseId = decodeURIComponent(courseId);
@@ -26,6 +27,7 @@ async function proxyForumBookmarkMutation(
       method,
       headers: {
         accept: "application/json",
+        cookie: request.headers.get("cookie") ?? "",
       },
       signal: controller.signal,
       cache: "no-store",
