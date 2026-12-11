@@ -17,7 +17,7 @@ export async function POST(
     return NextResponse.json({ detail: 'Unsupported auth action.' }, { status: 404 });
   }
 
-  const backendBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://127.0.0.1:8000';
+  const backendBaseUrl = process.env.API_BASE_URL ?? 'http://127.0.0.1:8000';
   const targetUrl = new URL(`/api/v1/auth/${action}`, backendBaseUrl);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000);
@@ -36,12 +36,27 @@ export async function POST(
     });
 
     const text = await response.text();
-    return new NextResponse(text, {
+    const nextResponse = new NextResponse(text, {
       status: response.status,
       headers: {
         'content-type': response.headers.get('content-type') ?? 'application/json',
       },
     });
+    if (action === 'login' || action === 'signup') {
+      const body = JSON.parse(text) as { access_token?: string };
+      if (body.access_token) {
+        nextResponse.cookies.set('studysync_session', body.access_token, {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: process.env.NODE_ENV === 'production',
+          path: '/',
+          maxAge: 60 * 60 * 24 * 7,
+        });
+      }
+    } else if (action === 'logout') {
+      nextResponse.cookies.delete('studysync_session');
+    }
+    return nextResponse;
   } catch {
     return NextResponse.json(
       { detail: 'Unable to reach backend auth service.' },

@@ -14,7 +14,6 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
 lib64/
 parts/
 sdist/
@@ -149,6 +148,9 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
+!.env.*.example
 .envrc
 .venv
 env/
@@ -219,3 +221,4 @@ __marimo__/
 
 # Local SQLite database
 backend/studysync.db
+backend/.local-object-storage/
