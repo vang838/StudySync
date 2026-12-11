@@ -18,6 +18,14 @@
   --syntax-variable: #67e8f9;
 }
 
+.root > p:has(+ .citationMarkers) {
+  display: inline;
+}
+
+.citationMarkers {
+  display: inline;
+}
+
 .root pre {
   overflow-wrap: normal;
 }
@@ -68,9 +76,8 @@
 }
 
 .root :global(.hljs-variable),
-.root :global(.hljs-property),
-.root :global(.hljs-name),
-.root :global(.hljs-params) {
+.root :global(.hljs-params),
+.root :global(.hljs-name) {
   color: var(--syntax-variable);
 }
 
