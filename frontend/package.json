@@ -37,6 +37,9 @@
     "tailwindcss": "^4",
     "typescript": "^5"
   },
+  "overrides": {
+    "katex": "$katex"
+  },
   "engines": {
     "node": ">=24"
   },
