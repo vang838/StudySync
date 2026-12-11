@@ -3,9 +3,9 @@ from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
 from src.api.dependencies import (
@@ -45,6 +45,23 @@ def _get_owned_chat(db: Session, user_id: int, chat_id: str) -> tuple[ChatThread
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found.")
     return row[0], row[1]
+
+
+def _lock_owned_conversation(db: Session, user_id: int, conversation_id: str) -> ChatConversationRecord:
+    conversation = db.scalar(
+        select(ChatConversationRecord)
+        .where(
+            ChatConversationRecord.conversation_id == conversation_id,
+            ChatConversationRecord.user_id == user_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+    if conversation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
+
+    return conversation
 
 
 def _thread_to_schema(
@@ -188,6 +205,11 @@ def create_chat(
             db.add(conversation)
             db.flush()
         else:
+            conversation = _lock_owned_conversation(
+                db,
+                current_user.user_id,
+                payload.conversation_id,
+            )
             conversation.updated_at = now
 
         thread = ChatThreadRecord(
@@ -299,6 +321,49 @@ def get_conversation(
         document_ids=conversation.document_ids,
         turns=[_thread_to_schema(thread, assessment, conversation) for thread, assessment in rows],
     )
+
+
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_conversation(
+    conversation_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    try:
+        conversation = _lock_owned_conversation(db, current_user.user_id, conversation_id)
+
+        chat_ids = list(
+            db.scalars(
+                select(ChatConversationTurnRecord.chat_id).where(
+                    ChatConversationTurnRecord.conversation_id == conversation.conversation_id
+                )
+            )
+        )
+
+        if chat_ids:
+            db.execute(delete(ChatEvidenceAssessmentRecord).where(ChatEvidenceAssessmentRecord.chat_id.in_(chat_ids)))
+            db.execute(delete(ChatMessageRecord).where(ChatMessageRecord.chat_id.in_(chat_ids)))
+
+        db.execute(
+            delete(ChatConversationTurnRecord).where(ChatConversationTurnRecord.conversation_id == conversation_id)
+        )
+
+        if chat_ids:
+            db.execute(delete(ChatThreadRecord).where(ChatThreadRecord.chat_id.in_(chat_ids)))
+
+        db.execute(
+            delete(ChatConversationRecord).where(
+                ChatConversationRecord.conversation_id == conversation_id,
+                ChatConversationRecord.user_id == current_user.user_id,
+            )
+        )
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{chat_id}", response_model=ChatThread)

@@ -136,9 +136,14 @@ export default function AssistantWidget() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [deletingConversationId, setDeletingConversationId] = useState<
+    string | null
+  >(null);
   const historyRequestVersionRef = useRef(0);
   const resizeStartX = useRef(0);
   const resizeStartWidth = useRef(0);
+
+  const deleting = deletingConversationId !== null;
 
   useEffect(() => {
     // A route-selected course starts a separate conversation.
@@ -272,7 +277,7 @@ export default function AssistantWidget() {
   }
 
   function toggleHistory() {
-    if (loading || restoring) return;
+    if (loading || restoring || deleting) return;
     if (historyOpen) {
       historyRequestVersionRef.current += 1;
       setHistoryLoading(false);
@@ -284,8 +289,74 @@ export default function AssistantWidget() {
     void loadHistoryPage(0);
   }
 
+  async function handleDeleteConversation(item: ChatConversationSummary) {
+    if (loading || restoring || historyLoading || deleting) return;
+
+    const confirmed = window.confirm(
+      `Delete "${item.title}"?\n\nThis permanently deletes the conversation and its messages. Uploaded documents will not be affected.`,
+    );
+
+    if (!confirmed) return;
+
+    const requestVersion = requestVersionRef.current;
+    setDeletingConversationId(item.conversation_id);
+    setHistoryError(null);
+
+    try {
+      const response = await fetch(
+        `/api/chat/conversations/${encodeURIComponent(item.conversation_id)}`,
+        {
+          method: "DELETE",
+          cache: "no-store",
+        },
+      );
+
+      if (response.status !== 204) {
+        if (response.status === 401) {
+          throw new Error("Please sign in to delete conversations.");
+        }
+
+        if (response.status === 404) {
+          throw new Error(
+            "This conversation is no longer available. Refresh your chat history.",
+          );
+        }
+
+        throw new Error(
+          "Unable to delete conversation. Refresh your history before trying again.",
+        );
+      }
+
+      if (requestVersionRef.current !== requestVersion) return;
+
+      setHistories((current) =>
+        current.filter(
+          (conversation) =>
+            conversation.conversation_id !== item.conversation_id,
+        ),
+      );
+
+      if (conversationIdRef.current === item.conversation_id) {
+        resetConversation();
+        setHistoryOpen(true);
+      }
+
+      await loadHistoryPage(0);
+    } catch (error) {
+      if (requestVersionRef.current !== requestVersion) return;
+
+      setHistoryError(
+        error instanceof Error
+          ? error.message
+          : "Unable to delete conversation. Please refresh your history.",
+      );
+    } finally {
+      setDeletingConversationId(null);
+    }
+  }
+
   async function restoreConversation(item: ChatConversationSummary) {
-    if (loading || restoring || historyLoading) return;
+    if (loading || restoring || historyLoading || deleting) return;
     const requestVersion = ++requestVersionRef.current;
     historyRequestVersionRef.current += 1;
     setRestoring(true);
@@ -359,7 +430,7 @@ export default function AssistantWidget() {
   }
 
   function handleCourseChange(nextCourseId: string) {
-    if (nextCourseId === selectedCourseId) return;
+    if (deleting || nextCourseId === selectedCourseId) return;
     resetConversation();
     setSelectedCourseId(nextCourseId);
   }
@@ -368,6 +439,7 @@ export default function AssistantWidget() {
     if (
       loading ||
       restoring ||
+      deleting ||
       conversationIdRef.current ||
       !selectedCourseId
     ) {
@@ -410,7 +482,7 @@ export default function AssistantWidget() {
     event.preventDefault();
 
     const question = input.trim();
-    if (!question || loading || restoring || historyOpen) return;
+    if (!question || loading || restoring || deleting || historyOpen) return;
 
     const requestVersion = requestVersionRef.current;
     const questionMessageId = crypto.randomUUID();
@@ -515,6 +587,7 @@ export default function AssistantWidget() {
     if (
       loading ||
       restoring ||
+      deleting ||
       historyOpen ||
       !activeQuestion ||
       !activeCourseId ||
@@ -637,7 +710,7 @@ export default function AssistantWidget() {
                   title={historyOpen ? "Back to chat" : "Chat history"}
                   aria-pressed={historyOpen}
                   onClick={toggleHistory}
-                  disabled={loading || restoring}
+                  disabled={loading || restoring || deleting}
                 >
                   <HugeiconsIcon
                     icon={Clock01Icon}
@@ -652,7 +725,7 @@ export default function AssistantWidget() {
                   aria-label="New Chat"
                   title="New Chat"
                   onClick={resetConversation}
-                  disabled={loading || restoring}
+                  disabled={loading || restoring || deleting}
                   className="@min-[440px]:w-auto @min-[440px]:px-3"
                 >
                   <HugeiconsIcon
@@ -669,6 +742,7 @@ export default function AssistantWidget() {
                   aria-label="Close assistant"
                   title="Close assistant"
                   onClick={() => setOpen(false)}
+                  disabled={deleting}
                 >
                   <HugeiconsIcon
                     icon={Cancel01Icon}
@@ -683,7 +757,7 @@ export default function AssistantWidget() {
               title="Changing courses starts a new chat"
               value={selectedCourseId}
               onChange={(event) => handleCourseChange(event.target.value)}
-              disabled={loading || restoring}
+              disabled={loading || restoring || deleting}
               className="mt-3 w-full min-w-0 rounded-md border border-input bg-background px-2 py-1 text-sm"
             >
               <option value="">General</option>
@@ -711,7 +785,7 @@ export default function AssistantWidget() {
                 courseId={selectedCourseId}
                 selected={selectedDocumentIds}
                 locked={activeConversationId !== null}
-                disabled={loading || restoring}
+                disabled={loading || restoring || deleting}
                 onChange={handleDocumentSelection}
               />
             )}
@@ -721,6 +795,7 @@ export default function AssistantWidget() {
             {historyOpen ? (
               <section
                 aria-label="Conversation history"
+                aria-busy={historyLoading || restoring || deleting}
                 className="flex flex-col gap-3"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -731,7 +806,7 @@ export default function AssistantWidget() {
                     size="icon-sm"
                     title="Refresh chat history"
                     aria-label="Refresh chat history"
-                    disabled={historyLoading || restoring}
+                    disabled={historyLoading || restoring || deleting}
                     onClick={() => void loadHistoryPage(0)}
                   >
                     <HugeiconsIcon icon={Clock01Icon} aria-hidden="true" />
@@ -755,31 +830,54 @@ export default function AssistantWidget() {
                 )}
 
                 {histories.map((item) => (
-                  <button
+                  <div
                     key={item.conversation_id}
-                    type="button"
-                    onClick={() => void restoreConversation(item)}
-                    disabled={historyLoading || restoring}
-                    aria-current={
+                    className={`flex min-w-0 items-center gap-2 rounded-lg border p-2 ${
                       activeConversationId === item.conversation_id
-                        ? "true"
-                        : undefined
-                    }
-                    className="w-full min-w-0 rounded-lg border border-input p-3 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50 aria-[current=true]:border-secondary"
+                        ? "border-secondary"
+                        : "border-input"
+                    }`}
                   >
-                    <span className="block truncate text-sm font-medium">
-                      {item.title}
-                    </span>
-                    <span className="mt-1 block text-xs text-muted-foreground">
-                      {item.course_id ?? "General"} ·{" "}
-                      {new Date(item.updated_at).toLocaleDateString()}
-                    </span>
-                    {(item.document_ids?.length ?? 0) > 0 && (
-                      <span className="mt-1 block text-xs text-muted-foreground">
-                        {item.document_ids?.length} selected document(s)
+                    <button
+                      type="button"
+                      onClick={() => void restoreConversation(item)}
+                      disabled={historyLoading || restoring || deleting}
+                      aria-current={
+                        activeConversationId === item.conversation_id
+                          ? "true"
+                          : undefined
+                      }
+                      className="min-w-0 flex-1 rounded-md p-1 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                    >
+                      <span className="block truncate text-sm font-medium">
+                        {item.title}
                       </span>
-                    )}
-                  </button>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {item.course_id ?? "General"} ·{" "}
+                        {new Date(item.updated_at).toLocaleDateString()}
+                      </span>
+                      {(item.document_ids?.length ?? 0) > 0 && (
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          {item.document_ids?.length} selected document(s)
+                        </span>
+                      )}
+                    </button>
+
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="xs"
+                      className="h-8 w-auto shrink-0 px-2"
+                      aria-label={`Delete conversation: ${item.title}`}
+                      title="Delete conversation"
+                      disabled={historyLoading || restoring || deleting}
+                      onClick={() => void handleDeleteConversation(item)}
+                    >
+                      {deletingConversationId === item.conversation_id
+                        ? "Deleting..."
+                        : "Delete"}
+                    </Button>
+                  </div>
                 ))}
 
                 {historyHasMore && (
@@ -787,7 +885,7 @@ export default function AssistantWidget() {
                     type="button"
                     variant="outline"
                     className="w-full"
-                    disabled={historyLoading || restoring}
+                    disabled={historyLoading || restoring || deleting}
                     onClick={() => void loadHistoryPage(histories.length, true)}
                   >
                     {historyLoading ? "Loading..." : "Load older conversations"}
@@ -796,6 +894,11 @@ export default function AssistantWidget() {
                 {restoring && (
                   <p role="status" className="text-sm text-muted-foreground">
                     Opening conversation...
+                  </p>
+                )}
+                {deleting && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Deleting conversation...
                   </p>
                 )}
               </section>
@@ -853,7 +956,8 @@ export default function AssistantWidget() {
               {activeQuestion &&
                 activeCourseId &&
                 hintLevel < 4 &&
-                !loading && (
+                !loading &&
+                !deleting && (
                   <Button
                     type="button"
                     variant="outline"
@@ -871,12 +975,13 @@ export default function AssistantWidget() {
                   onChange={(event) => setInput(event.target.value)}
                   placeholder="Ask a question..."
                   aria-label="Ask the AI assistant"
+                  disabled={deleting}
                   className="h-10 flex-1 rounded-md border border-input bg-background px-3 text-sm outline-none"
                 />
 
                 <Button
                   type="submit"
-                  disabled={!input.trim() || loading || restoring}
+                  disabled={!input.trim() || loading || restoring || deleting}
                   className="w-auto shrink-0 px-4"
                 >
                   {loading ? "Thinking..." : "Send"}
