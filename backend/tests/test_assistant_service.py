@@ -1,9 +1,9 @@
-
 from unittest import TestCase
 from unittest.mock import Mock
 
 from src.application.assistant_service import AssistantService
 from src.application.rag_service import RAGResult, RAGService
+from src.application.response_formatting import RESPONSE_FORMATTING_INSTRUCTIONS
 from src.ports.course_repository import CourseMetadata, CourseRepositoryPort
 from src.ports.llm import LLMPort
 from src.schemas.retrieval import ExternalCitation
@@ -33,14 +33,30 @@ class TestAssistantService(TestCase):
 
     def test_uses_general_llm_without_course_context(self) -> None:
         self.llm.generate.return_value = "General answer."
+        question = "Who developed the theory of relativity?"
 
-        result = self.service.generate(question="Who developed the theory of relativity?")
+        result = self.service.generate(question=question)
 
         self.assertEqual(result.answer, "General answer.")
         self.assertEqual(result.mode, "general")
         self.assertEqual(result.citations, [])
-        self.llm.generate.assert_called_once_with("Who developed the theory of relativity?")
+        self.llm.generate.assert_called_once_with(f"{RESPONSE_FORMATTING_INSTRUCTIONS}\n\n{question}")
         self.rag_service.generate.assert_not_called()
+
+    def test_general_generation_includes_math_and_markdown_instructions(self) -> None:
+        answer = r"The integral is $\frac{x^3}{3}+C$."
+        self.llm.generate.return_value = answer
+
+        result = self.service.generate(question="Integrate x squared.")
+
+        prompt = self.llm.generate.call_args.args[0]
+        self.assertIn("Markdown", prompt)
+        self.assertIn("$...$", prompt)
+        self.assertIn("$$...$$", prompt)
+        self.assertIn("LaTeX", prompt)
+        self.assertIn("fenced code blocks", prompt)
+        self.assertIn("literal dollar signs", prompt)
+        self.assertEqual(result.answer, answer)
 
     def test_routes_course_question_to_rag(self) -> None:
         self.llm.generate.return_value = "COURSE"
@@ -105,6 +121,12 @@ class TestAssistantService(TestCase):
         self.assertEqual(result.mode, "general")
         self.assertEqual(result.citations, [])
         self.rag_service.generate.assert_not_called()
+
+        classifier_prompt = self.llm.generate.call_args_list[0].args[0]
+        answer_prompt = self.llm.generate.call_args_list[1].args[0]
+
+        self.assertNotIn(RESPONSE_FORMATTING_INSTRUCTIONS, classifier_prompt)
+        self.assertIn(RESPONSE_FORMATTING_INSTRUCTIONS, answer_prompt)
 
     def test_rejects_empty_question(self) -> None:
         with self.assertRaisesRegex(ValueError, "question must not be empty"):

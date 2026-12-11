@@ -3,6 +3,7 @@ from unittest.mock import Mock
 
 from src.application.assistant_service import AssistantService
 from src.application.rag_service import RAGResult, RAGService
+from src.application.response_formatting import RESPONSE_FORMATTING_INSTRUCTIONS
 from src.ports.conversation_history import ConversationTurn
 from src.ports.course_repository import CourseRepositoryPort
 from src.ports.llm import LLMPort
@@ -38,6 +39,7 @@ class TestAssistantConversationContext(TestCase):
         prompt = self.llm.generate.call_args.args[0]
         self.assertEqual(result.answer, "Your favorite food is pizza.")
         self.assertEqual(result.mode, "general")
+        self.assertIn(RESPONSE_FORMATTING_INSTRUCTIONS, prompt)
         self.assertIn('"user": "Pizza is my favorite food."', prompt)
         self.assertIn('"assistant": "Understood."', prompt)
         self.assertIn("Current student message:\nWhat is my favorite food?", prompt)
@@ -45,13 +47,14 @@ class TestAssistantConversationContext(TestCase):
 
     def test_empty_history_preserves_existing_generation(self):
         self.llm.generate.return_value = "General answer."
+        question = "What is a computer?"
 
         self.service.generate(
-            question="What is a computer?",
+            question=question,
             history=[],
         )
 
-        self.llm.generate.assert_called_once_with("What is a computer?")
+        self.llm.generate.assert_called_once_with(f"{RESPONSE_FORMATTING_INSTRUCTIONS}\n\n{question}")
 
     def test_history_is_limited_to_eight_recent_turns(self):
         self.llm.generate.return_value = "Summary."
@@ -84,7 +87,10 @@ class TestAssistantConversationContext(TestCase):
         self.service.generate(question="Summarize.", history=history)
 
         prompt = self.llm.generate.call_args.args[0]
-        self.assertLess(len(prompt), 11000)
+        prefix = f"{RESPONSE_FORMATTING_INSTRUCTIONS}\n\n"
+
+        self.assertTrue(prompt.startswith(prefix))
+        self.assertLess(len(prompt.removeprefix(prefix)), 11000)
         self.assertNotIn("A" * 1601, prompt)
         self.assertNotIn("B" * 1601, prompt)
 
@@ -104,7 +110,9 @@ class TestAssistantConversationContext(TestCase):
         )
 
         prompt = self.llm.generate.call_args.args[0]
+        self.assertIn(RESPONSE_FORMATTING_INSTRUCTIONS, prompt)
         self.assertIn("Give only a brief conceptual hint.", prompt)
+        self.assertIn("Do not reveal the answer.", prompt)
         self.assertIn("I am working on a difficult problem.", prompt)
         self.assertIn("Help me understand the next step.", prompt)
 
@@ -129,6 +137,7 @@ class TestAssistantConversationContext(TestCase):
         self.assertEqual(result.mode, "general")
         self.assertEqual(self.llm.generate.call_count, 2)
         prompt = self.llm.generate.call_args_list[1].args[0]
+        self.assertIn(RESPONSE_FORMATTING_INSTRUCTIONS, prompt)
         self.assertIn("Pizza is my favorite food.", prompt)
         self.rag_service.generate.assert_not_called()
 
