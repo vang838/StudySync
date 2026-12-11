@@ -39,3 +39,39 @@ export function getDocumentPreviewKind(
       return null;
   }
 }
+
+export function getDocumentVersionUrl(
+  documentId: string,
+  versionId: string,
+): string {
+  return `/api/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(versionId)}`;
+}
+
+export function getDocumentContentUrl(
+  documentId: string,
+  versionId?: string,
+  preview = false,
+): string {
+  if (versionId !== undefined) {
+    return `${getDocumentVersionUrl(documentId, versionId)}?download=true`;
+  }
+
+  const url = `/api/documents/${encodeURIComponent(documentId)}`;
+
+  return preview ? `${url}?preview=true` : url;
+}
+
+export function getPdfPreviewUrl(
+  url: string,
+  pageStart?: number | null,
+): string {
+  if (
+    typeof pageStart !== "number" ||
+    !Number.isSafeInteger(pageStart) ||
+    pageStart < 1
+  ) {
+    return url;
+  }
+
+  return `${url}#page=${pageStart}`;
+}

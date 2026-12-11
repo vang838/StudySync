@@ -10,6 +10,28 @@ from src.db.models import (
 )
 
 
+def document_access_condition(user_id: int):
+    """Allow document access through ownership or publication."""
+    ownership = (
+        select(DocumentOwnerRecord.id)
+        .where(
+            DocumentOwnerRecord.document_id == DocumentRecord.document_id,
+            DocumentOwnerRecord.user_id == user_id,
+        )
+        .correlate(DocumentRecord)
+        .exists()
+    )
+
+    publication = (
+        select(DocumentPublicationRecord.id)
+        .where(DocumentPublicationRecord.document_id == DocumentRecord.document_id)
+        .correlate(DocumentRecord)
+        .exists()
+    )
+
+    return or_(ownership, publication, DocumentRecord.is_published.is_(True))
+
+
 def accessible_document_scope(*, user_id: int, course_id: str, document_ids: list[str] | None = None):
     """Select the latest document versions accessible to a student."""
     version_candidate = aliased(DocumentVersionRecord)
@@ -33,23 +55,6 @@ def accessible_document_scope(*, user_id: int, course_id: str, document_ids: lis
         .scalar_subquery()
     )
 
-    ownership = (
-        select(DocumentOwnerRecord.id)
-        .where(
-            DocumentOwnerRecord.document_id == DocumentRecord.document_id,
-            DocumentOwnerRecord.user_id == user_id,
-        )
-        .correlate(DocumentRecord)
-        .exists()
-    )
-
-    publication = (
-        select(DocumentPublicationRecord.id)
-        .where(DocumentPublicationRecord.document_id == DocumentRecord.document_id)
-        .correlate(DocumentRecord)
-        .exists()
-    )
-
     statement = (
         select(
             DocumentRecord.document_id,
@@ -67,7 +72,7 @@ def accessible_document_scope(*, user_id: int, course_id: str, document_ids: lis
         .where(
             DocumentRecord.course_id == course_id,
             DocumentVersionRecord.version_id == latest_version,
-            or_(ownership, publication, DocumentRecord.is_published.is_(True)),
+            document_access_condition(user_id),
         )
     )
 

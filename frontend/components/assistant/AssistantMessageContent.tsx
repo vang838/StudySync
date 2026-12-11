@@ -1,8 +1,15 @@
 "use client";
 
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 
 import AssistantMarkdown from "./AssistantMarkdown";
+import DocumentPreviewDialog from "@/components/documents/DocumentPreviewDialog";
+
+import {
+  getDocumentContentUrl,
+  getDocumentPreviewKind,
+  getDocumentVersionUrl,
+} from "@/components/documents/document-preview.mts";
 
 import {
   buildCitationIndex,
@@ -13,12 +20,85 @@ import {
   type ChatMessage,
   type CitationSource,
   type ClaimCitationReference,
+  type InternalCitation,
 } from "./assistant-citations.mts";
+
+import {
+  citationDocumentKey,
+  getCitationDocumentRequest,
+  getCitationDocumentRequests,
+  parseCitationDocumentMetadata,
+  type CitationDocumentMetadata,
+  type CitationDocumentRequest,
+} from "./citation-documents.mts";
 
 type CitationMarkersProps = {
   references: ClaimCitationReference[];
   sourcePrefix: string;
 };
+
+type DocumentMetadataResult = {
+  requestKey: string;
+  documents: Map<string, CitationDocumentMetadata | null>;
+};
+
+function useCitationDocuments(sources: CitationSource[]) {
+  const requestKey = JSON.stringify(getCitationDocumentRequests(sources));
+
+  const [result, setResult] = useState<DocumentMetadataResult | null>(null);
+
+  useEffect(() => {
+    const requests: CitationDocumentRequest[] = JSON.parse(requestKey);
+
+    if (requests.length === 0) return;
+
+    const controller = new AbortController();
+
+    async function loadDocuments() {
+      const entries = await Promise.all(
+        requests.map(async (request) => {
+          const key = citationDocumentKey(request);
+
+          try {
+            const response = await fetch(
+              getDocumentVersionUrl(request.documentId, request.versionId),
+              {
+                cache: "no-store",
+                signal: controller.signal,
+              },
+            );
+
+            if (!response.ok) {
+              throw new Error("Document metadata is unavailable.");
+            }
+
+            const metadata = parseCitationDocumentMetadata(
+              await response.json(),
+              request,
+            );
+
+            return [key, metadata] as const;
+          } catch {
+            return [key, null] as const;
+          }
+        }),
+      );
+
+      if (!controller.signal.aborted) {
+        setResult({
+          requestKey,
+          documents: new Map(entries),
+        });
+      }
+    }
+
+    void loadDocuments();
+
+    return () => controller.abort();
+  }, [requestKey]);
+
+  return result?.requestKey === requestKey ? result.documents : undefined;
+}
 
 function CitationMarkers({ references, sourcePrefix }: CitationMarkersProps) {
   function navigateToSource(number: number) {
@@ -58,6 +138,90 @@ function CitationMarkers({ references, sourcePrefix }: CitationMarkersProps) {
   );
 }
 
+function InternalDocumentSource({
+  citation,
+  metadata,
+}: {
+  citation: InternalCitation;
+  metadata: CitationDocumentMetadata | null | undefined;
+}) {
+  const location = formatCitationLocation(citation);
+  const request = getCitationDocumentRequest(citation);
+
+  if (!metadata) {
+    return (
+      <>
+        <p
+          title={`Document ${citation.document_id}`}
+          className="break-words font-medium"
+        >
+          Document {citation.document_id.slice(0, 8)}
+          {citation.document_id.length > 8 ? "…" : ""}
+        </p>
+
+        <p className="break-words text-muted-foreground">
+          {location ?? "Course document"}
+        </p>
+
+        <p className="text-muted-foreground">
+          {!request
+            ? "Cited version unavailable"
+            : metadata === undefined
+              ? "Loading document details..."
+              : "Document unavailable or access restricted"}
+        </p>
+      </>
+    );
+  }
+
+  const canPreview =
+    getDocumentPreviewKind(metadata.original_filename, metadata.media_type) !==
+    null;
+
+  const actionClassName =
+    "rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring";
+
+  return (
+    <>
+      <p title={metadata.title} className="break-words font-medium">
+        {metadata.title}
+      </p>
+
+      <p className="break-words text-muted-foreground">
+        {metadata.original_filename}
+        {location && ` · ${location}`}
+      </p>
+
+      <p className="text-muted-foreground">Version {metadata.version_number}</p>
+
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        {canPreview && (
+          <DocumentPreviewDialog
+            documentId={metadata.document_id}
+            versionId={metadata.version_id}
+            pageStart={citation.page_start}
+            title={metadata.title}
+            filename={metadata.original_filename}
+            className={actionClassName}
+          />
+        )}
+
+        <a
+          href={getDocumentContentUrl(
+            metadata.document_id,
+            metadata.version_id,
+          )}
+          download
+          aria-label={`Download ${metadata.title}, version ${metadata.version_number}`}
+          className={actionClassName}
+        >
+          Download
+        </a>
+      </div>
+    </>
+  );
+}
+
 function SourceList({
   sources,
   sourcePrefix,
@@ -65,6 +229,8 @@ function SourceList({
   sources: CitationSource[];
   sourcePrefix: string;
 }) {
+  const documents = useCitationDocuments(sources);
+
   if (sources.length === 0) return null;
 
   return (
@@ -89,6 +255,15 @@ function SourceList({
               ? getSafeCitationUrl(citation.url)
               : null;
 
+          const request =
+            citation.source_type === "internal"
+              ? getCitationDocumentRequest(citation)
+              : null;
+
+          const metadata = request
+            ? documents?.get(citationDocumentKey(request))
+            : null;
+
           return (
             <li
               key={number}
@@ -105,19 +280,10 @@ function SourceList({
 
               <div className="min-w-0 flex-1 space-y-1">
                 {citation.source_type === "internal" ? (
-                  <>
-                    <p
-                      title={`Document ${citation.document_id}`}
-                      className="break-words font-medium"
-                    >
-                      Document {citation.document_id.slice(0, 8)}
-                      {citation.document_id.length > 8 ? "…" : ""}
-                    </p>
-
-                    <p className="break-words text-muted-foreground">
-                      {formatCitationLocation(citation) ?? "Course document"}
-                    </p>
-                  </>
+                  <InternalDocumentSource
+                    citation={citation}
+                    metadata={metadata}
+                  />
                 ) : (
                   <>
                     {externalUrl ? (

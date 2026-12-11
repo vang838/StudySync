@@ -3,10 +3,16 @@
 import Image from "next/image";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { getDocumentPreviewKind } from "./document-preview.mts";
+import {
+  getDocumentContentUrl,
+  getDocumentPreviewKind,
+  getPdfPreviewUrl,
+} from "./document-preview.mts";
 
 type DocumentPreviewDialogProps = {
   documentId: string;
+  versionId?: string;
+  pageStart?: number | null;
   title: string;
   filename: string;
   className?: string;
@@ -19,6 +25,8 @@ type PreviewContent =
 
 export default function DocumentPreviewDialog({
   documentId,
+  versionId,
+  pageStart,
   title,
   filename,
   className,
@@ -30,7 +38,8 @@ export default function DocumentPreviewDialog({
   const [preview, setPreview] = useState<PreviewContent | null>(null);
   const [error, setError] = useState("");
 
-  const documentUrl = `/api/documents/${encodeURIComponent(documentId)}`;
+  const documentUrl = getDocumentContentUrl(documentId, versionId);
+  const previewUrl = getDocumentContentUrl(documentId, versionId, true);
 
   useEffect(() => {
     if (!open) return;
@@ -40,7 +49,7 @@ export default function DocumentPreviewDialog({
 
     async function loadPreview() {
       try {
-        const response = await fetch(`${documentUrl}?preview=true`, {
+        const response = await fetch(previewUrl, {
           cache: "no-store",
           signal: controller.signal,
         });
@@ -98,7 +107,7 @@ export default function DocumentPreviewDialog({
 
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [open, documentUrl, filename]);
+  }, [open, previewUrl, filename]);
 
   function openPreview() {
     const dialog = dialogRef.current;
@@ -115,6 +124,11 @@ export default function DocumentPreviewDialog({
   function closePreview() {
     dialogRef.current?.close();
   }
+
+  const displayedPreviewUrl =
+    preview?.kind === "pdf"
+      ? getPdfPreviewUrl(preview.url, pageStart)
+      : preview?.url;
 
   return (
     <>
@@ -166,7 +180,7 @@ export default function DocumentPreviewDialog({
 
             {open && preview && preview.kind !== "image" && (
               <a
-                href={preview.url}
+                href={displayedPreviewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
@@ -195,7 +209,7 @@ export default function DocumentPreviewDialog({
                 </div>
               ) : preview.kind === "pdf" ? (
                 <iframe
-                  src={preview.url}
+                  src={displayedPreviewUrl}
                   title={`Document preview: ${title}`}
                   className="h-full w-full border-0"
                 />
