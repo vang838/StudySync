@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { FileTextIcon, Upload01Icon } from "@hugeicons/core-free-icons";
 import { Card, CardContent } from "@/components/ui/card";
+import DocumentPreviewDialog from "@/components/documents/DocumentPreviewDialog";
 
 import DocumentIngestionStatus, {
   useDocumentIngestionStatuses,
@@ -492,15 +493,12 @@ export default function DocumentLibraryPage() {
                             {supportsDocumentPreview(
                               document.original_filename,
                             ) && (
-                              <a
-                                href={`${documentUrl}?preview=true`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                aria-label={`Preview ${document.title} in a new tab`}
+                              <DocumentPreviewDialog
+                                documentId={document.document_id}
+                                title={document.title}
+                                filename={document.original_filename}
                                 className="rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
-                              >
-                                Preview
-                              </a>
+                              />
                             )}
 
                             <button
