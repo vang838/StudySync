@@ -12,7 +12,17 @@ from src.application.docs_upload import (
     EmptyDocumentError,
     UnsupportedDocumentTypeError,
 )
-from src.db.models import DocumentOwnerRecord, DocumentPublicationRecord, DocumentRecord, DocumentVersionRecord, User
+from src.db.models import (
+    DocumentOwnerRecord,
+    DocumentPublicationRecord,
+    DocumentRecord,
+    DocumentVersionRecord,
+    Notification,
+    NotificationPreference,
+    User,
+    UserCourseSave,
+    IngestionJobRecord,
+)
 from src.db.session import get_db
 from src.ports.object_storage import (
     ObjectNotFoundError,
@@ -20,8 +30,8 @@ from src.ports.object_storage import (
     ObjectStoragePort,
     ObjectStorageUnavailableError,
 )
-from src.schemas.contracts import DocumentDeleteResponse, DocumentListItemResponse, DocumentPublisherResponse, DocumentUploadResponse
-from src.schemas.contracts import DocumentPublishRequest, DocumentPublishResponse
+
+from src.schemas.contracts import DocumentDeleteResponse, DocumentListItemResponse, DocumentPublisherResponse, DocumentUploadResponse, DocumentPublishRequest, DocumentPublishResponse, DocumentIngestionStatusResponse
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -108,6 +118,7 @@ def upload_document(
     file: UploadFile = File(...),
     service: DocumentIngestionService = Depends(get_document_ingestion_service),
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> DocumentUploadResponse:
     if not file.filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file must have a filename.")
@@ -150,6 +161,42 @@ def upload_document(
         status=result.status,
     )
 
+@router.get("/{document_id}/ingestion", response_model=DocumentIngestionStatusResponse)
+def get_document_ingestion_status(
+    document_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentIngestionStatusResponse:
+    owner = db.scalar(
+        select(DocumentOwnerRecord).where(
+            DocumentOwnerRecord.document_id == document_id,
+            DocumentOwnerRecord.user_id == current_user.user_id,
+        )
+    )
+
+    if owner is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document was not found.")
+
+    job = db.scalar(
+        select(IngestionJobRecord)
+        .join(DocumentVersionRecord, IngestionJobRecord.version_id == DocumentVersionRecord.version_id)
+        .where(DocumentVersionRecord.document_id == document_id)
+        .order_by(DocumentVersionRecord.version_number.desc(), IngestionJobRecord.created_at.desc())
+        .limit(1)
+    )
+
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document ingestion job was not found.")
+
+    return DocumentIngestionStatusResponse(
+        document_id=document_id,
+        job_id=job.job_id,
+        status=job.status,
+        current_stage=job.current_stage,
+        retry_count=job.retry_count,
+        failure_code=job.failure_code,
+        completed_at=job.completed_at,
+    )
 
 @router.delete("/{document_id}", response_model=DocumentDeleteResponse)
 def delete_document(
@@ -278,9 +325,42 @@ def set_document_publish_state(
     )
     if payload.is_published and publication is None:
         db.add(DocumentPublicationRecord(document_id=document_id, user_id=current_user.user_id))
+        document.is_published = True
     elif not payload.is_published and publication is not None:
         db.delete(publication)
+        db.flush()
+        remaining_publications = db.scalar(
+            select(DocumentPublicationRecord.id)
+            .where(DocumentPublicationRecord.document_id == document_id)
+            .limit(1)
+        )
+        document.is_published = remaining_publications is not None
     db.commit()
+
+    if payload.is_published and publication is None:
+        memberships = db.scalars(
+            select(UserCourseSave).where(
+                UserCourseSave.course_id == document.course_id,
+                UserCourseSave.is_archived.is_(False),
+                UserCourseSave.user_id != current_user.user_id,
+            )
+        ).all()
+        for membership in memberships:
+            preference = db.scalar(
+                select(NotificationPreference).where(
+                    NotificationPreference.user_id == membership.user_id
+                )
+            )
+            if preference is not None and not preference.course_file_uploads:
+                continue
+            db.add(Notification(
+                user_id=membership.user_id,
+                type="course_file_upload",
+                title=f"New file in {document.course_id}",
+                message=f"{current_user.user_first_name} {current_user.user_last_name}: {document.title}",
+                link=f"/courses/{document.course_id}",
+            ))
+        db.commit()
 
     published_by = [
         DocumentPublisherResponse(

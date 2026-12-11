@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Figtree } from "next/font/google";
 import "./globals.css";
+import "katex/dist/katex.min.css";
 import { cn } from "@/lib/utils";
 import AssistantWidget from "@/components/assistant/AssistantWidget";
 import { PomodoroProvider } from "@/components/dashboard/PomodoroProvider";
+import { StudyTasksProvider } from "@/components/dashboard/StudyTasksProvider";
 
-const figtree = Figtree({subsets:['latin'],variable:'--font-sans'});
+const figtree = Figtree({ subsets: ["latin"], variable: "--font-sans" });
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -26,14 +28,23 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={cn("h-full", "antialiased", geistSans.variable, geistMono.variable, "font-sans", figtree.variable)}
+      className={cn(
+        "h-full",
+        "antialiased",
+        geistSans.variable,
+        geistMono.variable,
+        "font-sans",
+        figtree.variable,
+      )}
     >
       <body className="min-h-full flex flex-col">
         <div
           className="min-w-0 flex-1"
           style={{ marginRight: "var(--assistant-width, 0px)" }}
         >
-          <PomodoroProvider>{children}</PomodoroProvider>
+          <StudyTasksProvider>
+            <PomodoroProvider>{children}</PomodoroProvider>
+          </StudyTasksProvider>
         </div>
 
         <AssistantWidget />

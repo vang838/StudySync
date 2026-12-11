@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from src.application.uwm_catalog_sync_service import sync_uwm_catalog_courses
 from src.core.config import settings
 from src.db.base import Base
+from src.db import chat_conversation_models  # noqa: F401
 from src.db.chat_evidence_models import ChatEvidenceAssessmentRecord  # noqa: F401
 from src.db.models import ChatMessageRecord, ChatThreadRecord
 
@@ -46,11 +47,8 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def init_db() -> None:
-    """Initializes the database by creating tables and seeding initial data."""
-    from src.db.models import Course, ProfessorReview # Import Course model here for seeding
-
-    # 1. Create all tables if they do not exist
+def _initialize_development_schema() -> None:
+    """Initialize and evolve the schema for local development."""
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
 
@@ -144,6 +142,30 @@ def init_db() -> None:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE users ADD COLUMN password_needs_update BOOLEAN NOT NULL DEFAULT TRUE"))
 
+    if "notification_preferences" in table_names:
+        preference_columns = {
+            column["name"]
+            for column in inspector.get_columns("notification_preferences")
+        }
+        with engine.begin() as conn:
+            if "course_file_uploads" not in preference_columns:
+                conn.execute(text(
+                    "ALTER TABLE notification_preferences "
+                    "ADD COLUMN course_file_uploads BOOLEAN NOT NULL DEFAULT TRUE"
+                ))
+            if "saved_course_posts" not in preference_columns:
+                conn.execute(text(
+                    "ALTER TABLE notification_preferences "
+                    "ADD COLUMN saved_course_posts BOOLEAN NOT NULL DEFAULT TRUE"
+                ))
+
+
+def init_db() -> None:
+    """Initialize application data and synchronize the course catalog."""
+    from src.db.models import Course, ProfessorReview
+
+    if settings.app_env == "development": _initialize_development_schema()
+
     # 2. Seed initial data for the Course table
     SessionLocal = get_session_factory()
     with SessionLocal() as session:
@@ -202,7 +224,7 @@ def init_db() -> None:
                     course_id="cs101",
                     user_id=None,
                     rating=5,
-                    feedback="Explains concepts clearly and is very helpful during class.",
+                    feedback="Explains concepts clearly and is very helpful in class.",
                 ),
                 ProfessorReview(
                     professor="Dr. Evelyn Reed, Ph.D.",
@@ -233,7 +255,7 @@ def init_db() -> None:
                     max_subjects=settings.uwm_catalog_max_subjects,
                 )
                 print(
-                    "UWM catalog sync complete: "
+                    f"UWM catalog sync complete: "
                     f"subjects={result.subject_count}, "
                     f"courses_found={result.course_count_found}, "
                     f"inserted={result.inserted_count}, "

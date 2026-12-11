@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from 'next/server';
 
 async function proxyForumRequest(
@@ -5,7 +6,7 @@ async function proxyForumRequest(
   params: Promise<{ courseId: string }>,
   method: 'GET' | 'POST',
 ) {
-  const backendBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://127.0.0.1:8000';
+  const backendBaseUrl = process.env.API_BASE_URL ?? 'http://127.0.0.1:8000';
   const incomingUrl = new URL(request.url);
   const { courseId } = await params;
   const normalizedCourseId = decodeURIComponent(courseId);
@@ -23,6 +24,7 @@ async function proxyForumRequest(
       headers: {
         'content-type': request.headers.get('content-type') ?? 'application/json',
         accept: 'application/json',
+        cookie: request.headers.get('cookie') ?? '',
       },
       body: method === 'POST' ? await request.text() : undefined,
       signal: controller.signal,
