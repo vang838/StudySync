@@ -180,9 +180,6 @@ export default function StudentDashboardPage() {
                         <h1 className="font-heading text-3xl font-bold">
                             Student Dashboard
                         </h1>
-                        <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium text-muted-foreground">
-                            Sample data
-                        </span>
                     </div>
 
                     <p className="mt-2 text-sm text-muted-foreground">
