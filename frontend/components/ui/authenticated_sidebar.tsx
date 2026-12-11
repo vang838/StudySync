@@ -23,7 +23,11 @@ type SidebarNavLinkProps = {
   isActive?: boolean;
 };
 
-function SidebarNavLink({ href, children, isActive = false }: SidebarNavLinkProps) {
+function SidebarNavLink({
+  href,
+  children,
+  isActive = false,
+}: SidebarNavLinkProps) {
   return (
     <Link
       href={href}
@@ -38,8 +42,13 @@ function SidebarNavLink({ href, children, isActive = false }: SidebarNavLinkProp
 
 export default function Sidebars({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isStudyToolsRoute = ["/dashboard/study-center", "/dashboard/flashcards", "/dashboard/planner", "/dashboard/timer"]
-    .some((route) => pathname === route || pathname.startsWith(`${route}/`));
+  const isStudyToolsRoute = [
+    "/dashboard/study-center",
+    "/dashboard/flashcards",
+    "/dashboard/study-planner",
+    "/dashboard/planner",
+    "/dashboard/timer",
+  ].some((route) => pathname === route || pathname.startsWith(`${route}/`));
   const [isClicked, setIsClicked] = useState(isStudyToolsRoute);
 
   return (
@@ -52,7 +61,10 @@ export default function Sidebars({ children }: { children: React.ReactNode }) {
               <SidebarGroupContent>
                 <SidebarMenu>
                   <SidebarMenuItem>
-                    <SidebarNavLink href="/dashboard" isActive={pathname === "/dashboard"}>
+                    <SidebarNavLink
+                      href="/dashboard"
+                      isActive={pathname === "/dashboard"}
+                    >
                       Dashboard
                     </SidebarNavLink>
                   </SidebarMenuItem>
@@ -60,7 +72,10 @@ export default function Sidebars({ children }: { children: React.ReactNode }) {
                     <SidebarMenuButton>Library</SidebarMenuButton>
                   </SidebarMenuItem>
                   <SidebarMenuItem>
-                    <SidebarNavLink href="/dashboard/study-center" isActive={pathname === "/dashboard/study-center"}>
+                    <SidebarNavLink
+                      href="/dashboard/study-center"
+                      isActive={pathname === "/dashboard/study-center"}
+                    >
                       Study Sessions
                     </SidebarNavLink>
                   </SidebarMenuItem>
@@ -80,7 +95,10 @@ export default function Sidebars({ children }: { children: React.ReactNode }) {
                       aria-controls="study-tools-items"
                     >
                       <span>Study Tools</span>
-                      <span aria-hidden="true" className={`relative block size-3 shrink-0 text-foreground transition-transform duration-200 ease-in-out motion-reduce:transition-none ${isClicked ? "rotate-180" : ""} before:absolute before:left-0 before:top-1/2 before:h-[2px] before:w-2 before:-translate-y-1/2 before:rotate-[-45deg] before:rounded-full before:bg-current after:absolute after:right-0 after:top-1/2 after:h-[2px] after:w-2 after:-translate-y-1/2 after:rotate-[45deg] after:rounded-full after:bg-current`} />
+                      <span
+                        aria-hidden="true"
+                        className={`relative block size-3 shrink-0 text-foreground transition-transform duration-200 ease-in-out motion-reduce:transition-none ${isClicked ? "rotate-180" : ""} before:absolute before:left-0 before:top-1/2 before:h-[2px] before:w-2 before:-translate-y-1/2 before:rotate-[-45deg] before:rounded-full before:bg-current after:absolute after:right-0 after:top-1/2 after:h-[2px] after:w-2 after:-translate-y-1/2 after:rotate-[45deg] after:rounded-full after:bg-current`}
+                      />
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 </SidebarMenu>
@@ -91,7 +109,9 @@ export default function Sidebars({ children }: { children: React.ReactNode }) {
                   inert={!isClicked}
                   className={`grid overflow-hidden transition-[grid-template-rows] duration-300 ease-in-out motion-reduce:transition-none ${isClicked ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
                 >
-                  <div className={`min-h-0 overflow-hidden transition-opacity duration-300 ease-in-out motion-reduce:transition-none ${isClicked ? "opacity-100" : "opacity-0"}`}>
+                  <div
+                    className={`min-h-0 overflow-hidden transition-opacity duration-300 ease-in-out motion-reduce:transition-none ${isClicked ? "opacity-100" : "opacity-0"}`}
+                  >
                     <SidebarGroupLabel>Create</SidebarGroupLabel>
                     <div className="ml-3 border-l pl-3">
                       <SidebarMenu>
@@ -108,7 +128,10 @@ export default function Sidebars({ children }: { children: React.ReactNode }) {
                         <SidebarMenuItem>
                           <SidebarNavLink
                             href="/dashboard/flashcards"
-                            isActive={pathname === "/dashboard/flashcards" || pathname.startsWith("/dashboard/flashcards/")}
+                            isActive={
+                              pathname === "/dashboard/flashcards" ||
+                              pathname.startsWith("/dashboard/flashcards/")
+                            }
                           >
                             Flashcards
                           </SidebarNavLink>
@@ -120,12 +143,26 @@ export default function Sidebars({ children }: { children: React.ReactNode }) {
                     <div className="ml-3 border-l pl-3">
                       <SidebarMenu>
                         <SidebarMenuItem>
-                          <SidebarNavLink href="/dashboard/planner" isActive={pathname === "/dashboard/planner"}>
+                          <SidebarNavLink
+                            href="/dashboard/study-planner"
+                            isActive={pathname === "/dashboard/study-planner"}
+                          >
+                            Study Planner
+                          </SidebarNavLink>
+                        </SidebarMenuItem>
+                        <SidebarMenuItem>
+                          <SidebarNavLink
+                            href="/dashboard/planner"
+                            isActive={pathname === "/dashboard/planner"}
+                          >
                             Task Navigator
                           </SidebarNavLink>
                         </SidebarMenuItem>
                         <SidebarMenuItem>
-                          <SidebarNavLink href="/dashboard/timer" isActive={pathname === "/dashboard/timer"}>
+                          <SidebarNavLink
+                            href="/dashboard/timer"
+                            isActive={pathname === "/dashboard/timer"}
+                          >
                             Timer
                           </SidebarNavLink>
                         </SidebarMenuItem>
@@ -147,4 +184,4 @@ export default function Sidebars({ children }: { children: React.ReactNode }) {
   );
 }
 
-export { Sidebars }
+export { Sidebars };
