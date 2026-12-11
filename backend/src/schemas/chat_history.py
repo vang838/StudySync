@@ -8,6 +8,7 @@ from src.schemas.contracts import ChatThread
 class ChatConversationListItem(BaseModel):
     conversation_id: str
     course_id: str | None
+    document_ids: list[str] | None = None
     title: str
     updated_at: datetime
 
@@ -20,4 +21,5 @@ class ChatConversationListResponse(BaseModel):
 class ChatConversationResponse(BaseModel):
     conversation_id: str
     course_id: str | None
+    document_ids: list[str] | None = None
     turns: list[ChatThread]

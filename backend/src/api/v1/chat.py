@@ -14,6 +14,7 @@ from src.api.dependencies import (
     get_current_user,
 )
 from src.application.assistant_service import AssistantService
+from src.application.document_access import ready_document_scope
 from src.db.chat_conversation_models import ChatConversationRecord, ChatConversationTurnRecord
 from src.db.chat_evidence_models import ChatEvidenceAssessmentRecord
 from src.db.models import ChatMessageRecord, ChatThreadRecord, User
@@ -30,11 +31,13 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _get_owned_chat(db: Session, user_id: int, chat_id: str) -> tuple[ChatThreadRecord, str]:
+def _get_owned_chat(db: Session, user_id: int, chat_id: str) -> tuple[ChatThreadRecord, ChatConversationRecord]:
     statement = (
-        select(ChatThreadRecord, ChatConversationTurnRecord.conversation_id)
+        select(ChatThreadRecord, ChatConversationRecord)
         .join(ChatConversationTurnRecord, ChatConversationTurnRecord.chat_id == ChatThreadRecord.chat_id)
-        .join(ChatConversationRecord, ChatConversationRecord.conversation_id == ChatConversationTurnRecord.conversation_id)
+        .join(
+            ChatConversationRecord, ChatConversationRecord.conversation_id == ChatConversationTurnRecord.conversation_id
+        )
         .options(selectinload(ChatThreadRecord.messages))
         .where(ChatThreadRecord.chat_id == chat_id, ChatConversationRecord.user_id == user_id)
     )
@@ -47,7 +50,7 @@ def _get_owned_chat(db: Session, user_id: int, chat_id: str) -> tuple[ChatThread
 def _thread_to_schema(
     thread: ChatThreadRecord,
     assessment: ChatEvidenceAssessmentRecord | None,
-    conversation_id: str,
+    conversation: ChatConversationRecord,
 ) -> ChatThread:
     if assessment is None:
         mode = "course" if thread.course_id else "general"
@@ -62,8 +65,9 @@ def _thread_to_schema(
 
     return ChatThread(
         chat_id=thread.chat_id,
-        conversation_id=conversation_id,
+        conversation_id=conversation.conversation_id,
         course_id=thread.course_id,
+        document_ids=conversation.document_ids,
         question=thread.question,
         answer=thread.answer,
         created_at=thread.created_at,
@@ -89,6 +93,7 @@ def create_chat(
 ) -> ChatCreateResponse:
     course_id = payload.course_id.strip() if payload.course_id else None
     course_id = course_id or None
+    document_ids = payload.document_ids
 
     conversation = None
     if payload.conversation_id:
@@ -106,13 +111,47 @@ def create_chat(
                 detail="The selected course does not match this conversation.",
             )
 
+        if document_ids is not None and document_ids != conversation.document_ids:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The selected documents do not match this conversation. Start a new conversation to change documents.",
+            )
+
+        document_ids = conversation.document_ids
+
+    if document_ids is not None:
+        if course_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Document selection requires a course.",
+            )
+
+        allowed_document_ids = set(
+            db.scalars(
+                ready_document_scope(
+                    user_id=current_user.user_id,
+                    course_id=course_id,
+                    document_ids=document_ids,
+                )
+            )
+        )
+
+        if not document_ids or allowed_document_ids != set(document_ids):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="One or more selected documents are unavailable for AI retrieval.",
+            )
+
     history = (
         history_repository.get_recent_turns(
             conversation_id=conversation.conversation_id,
             user_id=current_user.user_id,
         )
-        if conversation is not None else []
+        if conversation is not None
+        else []
     )
+
+    selection_arguments = {"document_ids": document_ids} if document_ids is not None else {}
 
     try:
         result = assistant_service.generate(
@@ -120,6 +159,7 @@ def create_chat(
             course_id=course_id,
             hint_level=payload.hint_level,
             history=history,
+            **selection_arguments,
         )
     except LLMUnavailableError as exc:
         raise HTTPException(
@@ -141,6 +181,7 @@ def create_chat(
                 conversation_id=uuid4().hex,
                 user_id=current_user.user_id,
                 course_id=course_id,
+                document_ids=document_ids,
                 created_at=now,
                 updated_at=now,
             )
@@ -172,10 +213,12 @@ def create_chat(
 
         db.add(thread)
         db.flush()
-        db.add(ChatConversationTurnRecord(
-            conversation_id=conversation.conversation_id,
-            chat_id=chat_id,
-        ))
+        db.add(
+            ChatConversationTurnRecord(
+                conversation_id=conversation.conversation_id,
+                chat_id=chat_id,
+            )
+        )
         db.add(assessment)
         db.commit()
     except Exception:
@@ -185,9 +228,7 @@ def create_chat(
     db.refresh(thread)
     db.refresh(assessment)
 
-    return ChatCreateResponse.model_validate(
-        _thread_to_schema(thread, assessment, conversation.conversation_id).model_dump()
-    )
+    return ChatCreateResponse.model_validate(_thread_to_schema(thread, assessment, conversation).model_dump())
 
 
 @router.get("/conversations", response_model=ChatConversationListResponse)
@@ -218,6 +259,7 @@ def list_conversations(
             ChatConversationListItem(
                 conversation_id=conversation.conversation_id,
                 course_id=conversation.course_id,
+                document_ids=conversation.document_ids,
                 title=title or "New conversation",
                 updated_at=conversation.updated_at,
             )
@@ -254,7 +296,8 @@ def get_conversation(
     return ChatConversationResponse(
         conversation_id=conversation.conversation_id,
         course_id=conversation.course_id,
-        turns=[_thread_to_schema(thread, assessment, conversation.conversation_id) for thread, assessment in rows],
+        document_ids=conversation.document_ids,
+        turns=[_thread_to_schema(thread, assessment, conversation) for thread, assessment in rows],
     )
 
 
@@ -264,13 +307,9 @@ def get_chat(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ChatThread:
-    thread, conversation_id = _get_owned_chat(db, current_user.user_id, chat_id)
-    assessment = db.scalar(
-        select(ChatEvidenceAssessmentRecord).where(
-            ChatEvidenceAssessmentRecord.chat_id == chat_id
-        )
-    )
-    return _thread_to_schema(thread, assessment, conversation_id)
+    thread, conversation = _get_owned_chat(db, current_user.user_id, chat_id)
+    assessment = db.scalar(select(ChatEvidenceAssessmentRecord).where(ChatEvidenceAssessmentRecord.chat_id == chat_id))
+    return _thread_to_schema(thread, assessment, conversation)
 
 
 @router.get("/{chat_id}/stream")

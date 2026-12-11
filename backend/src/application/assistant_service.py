@@ -126,6 +126,7 @@ class AssistantService:
         course_id: str | None = None,
         hint_level: int | None = None,
         history: list[ConversationTurn] | None = None,
+        document_ids: list[str] | None = None,
     ) -> AssistantResult:
         question = question.strip()
         if not question:
@@ -143,6 +144,30 @@ class AssistantService:
             if hint_level not in hint_prompts:
                 raise ValueError("Invalid hint level")
             guided_question = f"{hint_prompts[hint_level]}\n\nStudent question: {question}"
+
+        if document_ids is not None:
+            if not course_id or not course_id.strip():
+                raise ValueError("Document selection requires a course")
+
+            if not document_ids or any(not document_id.strip() for document_id in document_ids):
+                raise ValueError("Document selection must contain valid document IDs")
+
+            result = self._rag_service.generate(
+                question=question,
+                course_id=course_id.strip(),
+                document_ids=sorted({document_id.strip() for document_id in document_ids}),
+                hint_level=hint_level,
+                source_policy="internal_only",
+                retrieval_query=question,
+            )
+
+            return AssistantResult(
+                answer=result.answer,
+                mode="course",
+                citations=result.citations,
+                claims=result.claims,
+                evidence_status=result.evidence_status,
+            )
 
         contextual_question = self._build_conversation_prompt(guided_question, history)
         general_prompt = f"{RESPONSE_FORMATTING_INSTRUCTIONS}\n\n{contextual_question}"
